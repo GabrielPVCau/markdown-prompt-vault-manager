@@ -54,9 +54,7 @@ def update_registry(items: List[Dict[str, str]]) -> None:
     # e recriamos do zero com os itens atuais.
     unregister_menu()
     
-    if not items:
-        # Se não há itens, não há motivo para mostrar o menu principal.
-        return
+    # O menu sempre será exibido, mesmo vazio, para permitir acesso à interface gráfica (Gerenciar)
         
     # Identificar se está rodando a partir de um executável empacotado
     # ou de um script Python não compilado.
@@ -85,8 +83,21 @@ def update_registry(items: List[Dict[str, str]]) -> None:
                 # Cria a subchave \shell (necessário para o efeito de cascata)
                 shell_path = f"{main_path}\\shell"
                 with winreg.CreateKey(winreg.HKEY_CURRENT_USER, shell_path) as shell_key:
+                    
+                    # 1. Adiciona o botão de Gerenciar no topo
+                    manage_path = f"{shell_path}\\00_manage"
+                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, manage_path) as manage_key:
+                        winreg.SetValue(manage_key, "", winreg.REG_SZ, "⚙️ Configurar MenuMan...")
+                        winreg.SetValueEx(manage_key, "Icon", 0, winreg.REG_SZ, "shell32.dll,315") # Ícone de engrenagem
+                        
+                        manage_cmd_path = f"{manage_path}\\command"
+                        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, manage_cmd_path) as m_cmd_key:
+                            ui_cmd = f'"{python_exe}" "{main_script}"' if not getattr(sys, 'frozen', False) else f'"{python_exe}"'
+                            winreg.SetValue(m_cmd_key, "", winreg.REG_SZ, ui_cmd)
+
+                    # 2. Adiciona os itens cadastrados
                     for i, item in enumerate(items):
-                        item_id = f"item_{i}"
+                        item_id = f"item_{i+1:03d}"
                         item_path = f"{shell_path}\\{item_id}"
                         
                         with winreg.CreateKey(winreg.HKEY_CURRENT_USER, item_path) as item_key:
