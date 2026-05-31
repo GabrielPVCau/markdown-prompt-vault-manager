@@ -1,0 +1,135 @@
+import customtkinter as ctk
+from typing import Callable, Optional
+import data_manager
+import registry_manager
+
+# Configuração global de aparência e tema de cor
+ctk.set_appearance_mode("System")
+ctk.set_default_color_theme("blue")
+
+class MenuManApp(ctk.CTk):
+    def __init__(self):
+        super().__init__()
+
+        self.title("MenuMan - Gerenciador")
+        self.geometry("500x500")
+        self.minsize(450, 450)
+
+        # ID do item sendo editado no momento
+        self.editing_item_id: Optional[str] = None
+
+        self._build_ui()
+        self._refresh_list()
+
+    def _build_ui(self):
+        """Constrói os elementos da interface."""
+        # --- Frame de Entrada (Formulário) ---
+        form_frame = ctk.CTkFrame(self)
+        form_frame.pack(pady=10, padx=10, fill="x")
+
+        # Título
+        ctk.CTkLabel(form_frame, text="Título (Aparecerá no menu):").pack(anchor="w", padx=10, pady=(10, 0))
+        self.title_entry = ctk.CTkEntry(form_frame, placeholder_text="Ex: Assinatura Email")
+        self.title_entry.pack(fill="x", padx=10, pady=(0, 10))
+
+        # Texto
+        ctk.CTkLabel(form_frame, text="Texto a ser copiado:").pack(anchor="w", padx=10)
+        self.text_entry = ctk.CTkTextbox(form_frame, height=80)
+        self.text_entry.pack(fill="x", padx=10, pady=(0, 10))
+
+        # Botão Salvar/Adicionar
+        self.save_btn = ctk.CTkButton(form_frame, text="Adicionar", command=self._on_save_clicked)
+        self.save_btn.pack(pady=(0, 10))
+
+        # --- Frame da Lista (Scrollable) ---
+        list_label = ctk.CTkLabel(self, text="Itens Cadastrados:")
+        list_label.pack(anchor="w", padx=10)
+
+        self.scrollable_frame = ctk.CTkScrollableFrame(self)
+        self.scrollable_frame.pack(pady=(5, 10), padx=10, fill="both", expand=True)
+
+    def _refresh_list(self):
+        """Atualiza a lista de itens na UI com base no data_manager."""
+        # Limpa os widgets atuais no scrollable frame
+        for widget in self.scrollable_frame.winfo_children():
+            widget.destroy()
+
+        items = data_manager.load_items()
+
+        for item in items:
+            item_frame = ctk.CTkFrame(self.scrollable_frame)
+            item_frame.pack(fill="x", pady=2)
+
+            lbl = ctk.CTkLabel(item_frame, text=item['title'], anchor="w")
+            lbl.pack(side="left", padx=10, fill="x", expand=True)
+
+            btn_edit = ctk.CTkButton(
+                item_frame, text="Editar", width=60,
+                command=lambda i=item: self._on_edit_clicked(i)
+            )
+            btn_edit.pack(side="right", padx=5, pady=5)
+
+            btn_delete = ctk.CTkButton(
+                item_frame, text="Excluir", width=60, fg_color="#d32f2f", hover_color="#b71c1c",
+                command=lambda i=item['id']: self._on_delete_clicked(i)
+            )
+            btn_delete.pack(side="right", padx=5, pady=5)
+
+    def _on_save_clicked(self):
+        """Disparado quando o botão Salvar/Adicionar é clicado."""
+        title = self.title_entry.get().strip()
+        text = self.text_entry.get("1.0", "end").strip()
+
+        if not title or not text:
+            # Validação simples
+            return
+
+        if self.editing_item_id:
+            # Modo Edição
+            data_manager.edit_item(self.editing_item_id, title, text)
+            self.editing_item_id = None
+            self.save_btn.configure(text="Adicionar")
+        else:
+            # Modo Adição
+            data_manager.add_item(title, text)
+
+        # Limpar os campos
+        self.title_entry.delete(0, "end")
+        self.text_entry.delete("1.0", "end")
+
+        # Atualizar
+        self._update_state()
+
+    def _on_edit_clicked(self, item: dict):
+        """Preenche o formulário com os dados do item para edição."""
+        self.editing_item_id = item['id']
+        
+        self.title_entry.delete(0, "end")
+        self.title_entry.insert(0, item['title'])
+
+        self.text_entry.delete("1.0", "end")
+        self.text_entry.insert("1.0", item['text'])
+
+        self.save_btn.configure(text="Salvar Alterações")
+
+    def _on_delete_clicked(self, item_id: str):
+        """Disparado quando o botão Excluir é clicado."""
+        data_manager.delete_item(item_id)
+        if self.editing_item_id == item_id:
+            self.editing_item_id = None
+            self.title_entry.delete(0, "end")
+            self.text_entry.delete("1.0", "end")
+            self.save_btn.configure(text="Adicionar")
+
+        self._update_state()
+
+    def _update_state(self):
+        """Atualiza a lista visual e o registro do Windows."""
+        self._refresh_list()
+        items = data_manager.load_items()
+        registry_manager.update_registry(items)
+
+def start_ui():
+    """Inicializa o loop principal da interface gráfica."""
+    app = MenuManApp()
+    app.mainloop()

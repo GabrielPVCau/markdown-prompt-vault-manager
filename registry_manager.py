@@ -1,0 +1,103 @@
+import winreg
+import sys
+import os
+from typing import List, Dict
+
+BASE_PATHS = [
+    r"Software\Classes\Directory\Background\shell",
+    r"Software\Classes\*\shell",
+    r"Software\Classes\Directory\shell"
+]
+MAIN_KEY_NAME = "MenuMan"
+
+def _delete_key_recursively(key: winreg.HKEYType, sub_key: str) -> None:
+    """
+    Remove uma chave de registro e todas as suas subchaves recursivamente.
+    """
+    try:
+        open_key = winreg.OpenKey(key, sub_key, 0, winreg.KEY_ALL_ACCESS)
+    except OSError:
+        return
+    
+    while True:
+        try:
+            sub = winreg.EnumKey(open_key, 0)
+            _delete_key_recursively(open_key, sub)
+        except OSError:
+            break
+            
+    winreg.CloseKey(open_key)
+    try:
+        winreg.DeleteKey(key, sub_key)
+    except OSError:
+        pass
+
+def unregister_menu() -> None:
+    """
+    Remove todos os menus em cascata do MenuMan do Registro.
+    """
+    for base in BASE_PATHS:
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, base, 0, winreg.KEY_ALL_ACCESS) as key:
+                _delete_key_recursively(key, MAIN_KEY_NAME)
+        except OSError:
+            pass
+
+def update_registry(items: List[Dict[str, str]]) -> None:
+    """
+    Atualiza o menu em cascata no Registro do Windows com base na lista de itens atual.
+
+    Args:
+        items (List[Dict[str, str]]): Lista de textos frequentes.
+    """
+    # Sempre removemos a versão antiga para evitar sujeira,
+    # e recriamos do zero com os itens atuais.
+    unregister_menu()
+    
+    if not items:
+        # Se não há itens, não há motivo para mostrar o menu principal.
+        return
+        
+    # Identificar se está rodando a partir de um executável empacotado
+    # ou de um script Python não compilado.
+    if getattr(sys, 'frozen', False):
+        python_exe = sys.executable
+        command_base = f'"{python_exe}" --copy'
+    else:
+        python_exe = sys.executable
+        if python_exe.lower().endswith("python.exe"):
+            python_exe = python_exe[:-10] + "pythonw.exe"
+        # Assume que o main.py está na mesma pasta que este script
+        main_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "main.py"))
+        command_base = f'"{python_exe}" "{main_script}" --copy'
+
+    for base in BASE_PATHS:
+        try:
+            # Garante que as chaves base existam, abrindo a chave raiz da base
+            main_path = f"{base}\\{MAIN_KEY_NAME}"
+            
+            # Cria a chave principal (MenuMan)
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, main_path) as main_key:
+                winreg.SetValueEx(main_key, "MUIVerb", 0, winreg.REG_SZ, "MenuMan")
+                winreg.SetValueEx(main_key, "Icon", 0, winreg.REG_SZ, "shell32.dll,134") # Ícone de prancheta
+                winreg.SetValueEx(main_key, "SubCommands", 0, winreg.REG_SZ, "") # Obriga o Windows a criar a "setinha" de cascata
+                
+                # Cria a subchave \shell (necessário para o efeito de cascata)
+                shell_path = f"{main_path}\\shell"
+                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, shell_path) as shell_key:
+                    for i, item in enumerate(items):
+                        item_id = f"item_{i}"
+                        item_path = f"{shell_path}\\{item_id}"
+                        
+                        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, item_path) as item_key:
+                            winreg.SetValue(item_key, "", winreg.REG_SZ, item['title'])
+                            
+                            command_path = f"{item_path}\\command"
+                            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, command_path) as cmd_key:
+                                # Envolve o título em aspas duplas e escapa possíveis aspas internas para rodar via CLI
+                                safe_title = item['title'].replace('"', '\\"')
+                                command_str = f'{command_base} "{safe_title}"'
+                                winreg.SetValue(cmd_key, "", winreg.REG_SZ, command_str)
+        except Exception as e:
+            # Em caso de falha pontual de registro, apenas printamos (útil para debug).
+            print(f"Erro ao registrar menu em {base}: {e}")

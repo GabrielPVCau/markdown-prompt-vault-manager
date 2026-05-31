@@ -1,0 +1,22 @@
+# Arquivos do usuário
+data.json
+
+# Caches e Artefatos Python
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Ambientes Virtuais
+venv/
+env/
+.env
+.venv
+
+# Build / Empacotamento
+build/
+dist/
+*.spec
+*.egg-info/
+
+# Logs e outros arquivos
+*.log
