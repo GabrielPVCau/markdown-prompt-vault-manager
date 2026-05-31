@@ -63,17 +63,29 @@ class MenuManApp(ctk.CTk):
             lbl = ctk.CTkLabel(item_frame, text=item['title'], anchor="w")
             lbl.pack(side="left", padx=10, fill="x", expand=True)
 
+            btn_delete = ctk.CTkButton(
+                item_frame, text="Excluir", width=60, fg_color="#d32f2f", hover_color="#b71c1c",
+                command=lambda i=item['id']: self._on_delete_clicked(i)
+            )
+            btn_delete.pack(side="right", padx=5, pady=5)
+
             btn_edit = ctk.CTkButton(
                 item_frame, text="Editar", width=60,
                 command=lambda i=item: self._on_edit_clicked(i)
             )
             btn_edit.pack(side="right", padx=5, pady=5)
 
-            btn_delete = ctk.CTkButton(
-                item_frame, text="Excluir", width=60, fg_color="#d32f2f", hover_color="#b71c1c",
-                command=lambda i=item['id']: self._on_delete_clicked(i)
+            btn_down = ctk.CTkButton(
+                item_frame, text="▼", width=30,
+                command=lambda i=item['id']: self._on_move_down_clicked(i)
             )
-            btn_delete.pack(side="right", padx=5, pady=5)
+            btn_down.pack(side="right", padx=2, pady=5)
+
+            btn_up = ctk.CTkButton(
+                item_frame, text="▲", width=30,
+                command=lambda i=item['id']: self._on_move_up_clicked(i)
+            )
+            btn_up.pack(side="right", padx=2, pady=5)
 
     def _on_save_clicked(self):
         """Disparado quando o botão Salvar/Adicionar é clicado."""
@@ -122,6 +134,14 @@ class MenuManApp(ctk.CTk):
             self.save_btn.configure(text="Adicionar")
 
         self._update_state()
+
+    def _on_move_up_clicked(self, item_id: str):
+        if data_manager.move_item_up(item_id):
+            self._update_state()
+
+    def _on_move_down_clicked(self, item_id: str):
+        if data_manager.move_item_down(item_id):
+            self._update_state()
 
     def _update_state(self):
         """Atualiza a lista visual e o registro do Windows."""

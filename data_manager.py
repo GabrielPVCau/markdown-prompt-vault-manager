@@ -110,6 +110,28 @@ def delete_item(item_id: str) -> bool:
         return True
     return False
 
+def move_item_up(item_id: str) -> bool:
+    items = load_items()
+    for i, item in enumerate(items):
+        if item.get('id') == item_id:
+            if i > 0:
+                items[i], items[i-1] = items[i-1], items[i]
+                save_items(items)
+                return True
+            break
+    return False
+
+def move_item_down(item_id: str) -> bool:
+    items = load_items()
+    for i, item in enumerate(items):
+        if item.get('id') == item_id:
+            if i < len(items) - 1:
+                items[i], items[i+1] = items[i+1], items[i]
+                save_items(items)
+                return True
+            break
+    return False
+
 def get_text_by_title(title: str) -> Optional[str]:
     """
     Busca o texto de um item a partir do seu título.
