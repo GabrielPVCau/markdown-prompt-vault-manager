@@ -148,3 +148,27 @@ def get_text_by_title(title: str) -> Optional[str]:
         if item.get('title') == title:
             return item.get('text')
     return None
+
+def export_to_markdown(filepath: str) -> None:
+    """
+    Exporta todos os itens cadastrados para um arquivo Markdown (.md).
+
+    O arquivo gerado segue a estrutura com o título seguido de uma linha em branco,
+    e o conteúdo correspondente dentro de blocos de código com crases (```).
+
+    Args:
+        filepath (str): O caminho completo onde o arquivo Markdown será salvo.
+    """
+    items = load_items()
+    content_parts: List[str] = []
+    for item in items:
+        title = item.get('title', '')
+        text = item.get('text', '')
+        part = f"{title}\n\n```\n{text}\n```"
+        content_parts.append(part)
+    
+    full_content = "\n\n".join(content_parts)
+    
+    with open(filepath, 'w', encoding='utf-8') as f:
+        f.write(full_content)
+
