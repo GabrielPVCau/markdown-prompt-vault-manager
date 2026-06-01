@@ -49,13 +49,14 @@ def save_items(items: List[Dict[str, str]]) -> None:
     except IOError as e:
         print(f"Erro ao salvar arquivo: {e}")
 
-def add_item(title: str, text: str) -> str:
+def add_item(title: str, text: str, folder: str = "") -> str:
     """
     Adiciona um novo item à lista.
 
     Args:
         title (str): O título que aparecerá no menu de contexto.
         text (str): O texto que será copiado.
+        folder (str, optional): A pasta onde o item será agrupado.
 
     Returns:
         str: O UUID gerado para o novo item.
@@ -65,12 +66,13 @@ def add_item(title: str, text: str) -> str:
     items.append({
         'id': item_id,
         'title': title,
-        'text': text
+        'text': text,
+        'folder': folder
     })
     save_items(items)
     return item_id
 
-def edit_item(item_id: str, new_title: str, new_text: str) -> bool:
+def edit_item(item_id: str, new_title: str, new_text: str, new_folder: str = "") -> bool:
     """
     Edita um item existente pelo seu ID.
 
@@ -78,6 +80,7 @@ def edit_item(item_id: str, new_title: str, new_text: str) -> bool:
         item_id (str): ID do item a ser editado.
         new_title (str): Novo título.
         new_text (str): Novo texto.
+        new_folder (str, optional): Nova pasta.
 
     Returns:
         bool: True se encontrou e editou, False caso contrário.
@@ -87,6 +90,7 @@ def edit_item(item_id: str, new_title: str, new_text: str) -> bool:
         if item.get('id') == item_id:
             item['title'] = new_title
             item['text'] = new_text
+            item['folder'] = new_folder
             save_items(items)
             return True
     return False

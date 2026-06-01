@@ -29,8 +29,13 @@ class MenuManApp(ctk.CTk):
         form_frame = ctk.CTkFrame(self)
         form_frame.pack(pady=10, padx=10, fill="x")
 
+        # Pasta
+        ctk.CTkLabel(form_frame, text="Pasta (Opcional - para submenus):").pack(anchor="w", padx=10, pady=(10, 0))
+        self.folder_entry = ctk.CTkEntry(form_frame, placeholder_text="Ex: Prompts de IA")
+        self.folder_entry.pack(fill="x", padx=10, pady=(0, 5))
+
         # Título
-        ctk.CTkLabel(form_frame, text="Título (Aparecerá no menu):").pack(anchor="w", padx=10, pady=(10, 0))
+        ctk.CTkLabel(form_frame, text="Título (Aparecerá no menu):").pack(anchor="w", padx=10, pady=(5, 0))
         self.title_entry = ctk.CTkEntry(form_frame, placeholder_text="Ex: Assinatura Email")
         self.title_entry.pack(fill="x", padx=10, pady=(0, 10))
 
@@ -74,7 +79,8 @@ class MenuManApp(ctk.CTk):
             item_frame = ctk.CTkFrame(self.scrollable_frame)
             item_frame.pack(fill="x", pady=2)
 
-            lbl = ctk.CTkLabel(item_frame, text=item['title'], anchor="w")
+            display_text = f"[{item.get('folder')}] {item['title']}" if item.get('folder') else item['title']
+            lbl = ctk.CTkLabel(item_frame, text=display_text, anchor="w")
             lbl.pack(side="left", padx=10, fill="x", expand=True)
 
             btn_delete = ctk.CTkButton(
@@ -104,6 +110,7 @@ class MenuManApp(ctk.CTk):
     def _on_save_clicked(self):
         """Disparado quando o botão Salvar/Adicionar é clicado."""
         title = self.title_entry.get().strip()
+        folder = self.folder_entry.get().strip()
         text = self.text_entry.get("1.0", "end").strip()
 
         if not title or not text:
@@ -112,14 +119,15 @@ class MenuManApp(ctk.CTk):
 
         if self.editing_item_id:
             # Modo Edição
-            data_manager.edit_item(self.editing_item_id, title, text)
+            data_manager.edit_item(self.editing_item_id, title, text, folder)
             self.editing_item_id = None
             self.save_btn.configure(text="Adicionar")
         else:
             # Modo Adição
-            data_manager.add_item(title, text)
+            data_manager.add_item(title, text, folder)
 
         # Limpar os campos
+        self.folder_entry.delete(0, "end")
         self.title_entry.delete(0, "end")
         self.text_entry.delete("1.0", "end")
 
@@ -130,6 +138,10 @@ class MenuManApp(ctk.CTk):
         """Preenche o formulário com os dados do item para edição."""
         self.editing_item_id = item['id']
         
+        self.folder_entry.delete(0, "end")
+        if item.get('folder'):
+            self.folder_entry.insert(0, item.get('folder'))
+            
         self.title_entry.delete(0, "end")
         self.title_entry.insert(0, item['title'])
 
@@ -143,6 +155,7 @@ class MenuManApp(ctk.CTk):
         data_manager.delete_item(item_id)
         if self.editing_item_id == item_id:
             self.editing_item_id = None
+            self.folder_entry.delete(0, "end")
             self.title_entry.delete(0, "end")
             self.text_entry.delete("1.0", "end")
             self.save_btn.configure(text="Adicionar")
