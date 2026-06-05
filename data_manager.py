@@ -87,3 +87,47 @@ def get_text_by_title(title: str) -> Optional[str]:
         if item.get('title') == title:
             return item.get('text')
     return None
+
+
+def save_items(items: List[Dict[str, str]]) -> bool:
+    """
+    Salva a lista de itens de volta no arquivo Markdown.
+
+    Reconstrói o arquivo no formato header + code block utilizado pelo parser.
+    Itens com pasta são escritos como '### Pasta - Título', sem pasta como '### Título'.
+
+    Args:
+        items (List[Dict[str, str]]): Lista de itens a salvar.
+
+    Returns:
+        bool: True se salvo com sucesso, False em caso de erro.
+    """
+    try:
+        lines: List[str] = []
+        for item in items:
+            folder = item.get('folder', '').strip()
+            title = item.get('title', '').strip()
+            text = item.get('text', '')
+
+            if folder:
+                header = f"### {folder} - {title}"
+            else:
+                header = f"### {title}"
+
+            lines.append(header)
+            lines.append("")
+            lines.append("```")
+            lines.append(text)
+            lines.append("```")
+            lines.append("")
+
+        content = "\n".join(lines)
+
+        os.makedirs(os.path.dirname(MARKDOWN_FILE), exist_ok=True)
+        with open(MARKDOWN_FILE, 'w', encoding='utf-8') as f:
+            f.write(content)
+
+        return True
+    except Exception as e:
+        print(f"Erro ao salvar arquivo Markdown: {e}")
+        return False
