@@ -31,6 +31,14 @@ class MenuManApp(ctk.CTk):
         sync_btn = ctk.CTkButton(top_frame, text="Recarregar Arquivo", width=140, command=self._on_sync_clicked)
         sync_btn.pack(side="right", padx=5)
 
+        # Frame de Pesquisa
+        search_frame = ctk.CTkFrame(self, fg_color="transparent")
+        search_frame.pack(pady=(0, 5), padx=10, fill="x")
+        
+        self.search_entry = ctk.CTkEntry(search_frame, placeholder_text="Pesquisar prompt por título...")
+        self.search_entry.pack(fill="x", padx=5)
+        self.search_entry.bind("<KeyRelease>", self._on_search)
+
         # --- Frame da Lista (Scrollable) ---
         list_label = ctk.CTkLabel(self, text="Itens Encontrados:", font=ctk.CTkFont(weight="bold"))
         list_label.pack(anchor="w", padx=15, pady=(5, 0))
@@ -38,7 +46,11 @@ class MenuManApp(ctk.CTk):
         self.scrollable_frame = ctk.CTkScrollableFrame(self)
         self.scrollable_frame.pack(pady=(5, 10), padx=10, fill="both", expand=True)
 
-    def _refresh_list(self):
+    def _on_search(self, event):
+        query = self.search_entry.get().strip()
+        self._refresh_list(query)
+
+    def _refresh_list(self, search_query: str = ""):
         """Atualiza a lista de itens na UI com base no data_manager."""
         # Limpa os widgets atuais no scrollable frame
         for widget in self.scrollable_frame.winfo_children():
@@ -46,8 +58,12 @@ class MenuManApp(ctk.CTk):
 
         items = data_manager.load_items()
 
+        if search_query:
+            query = search_query.lower()
+            items = [item for item in items if query in item.get('title', '').lower()]
+
         if not items:
-            lbl = ctk.CTkLabel(self.scrollable_frame, text="Nenhum prompt encontrado ou arquivo não existe.", text_color="gray")
+            lbl = ctk.CTkLabel(self.scrollable_frame, text="Nenhum prompt encontrado.", text_color="gray")
             lbl.pack(pady=20)
             return
 
@@ -83,7 +99,8 @@ class MenuManApp(ctk.CTk):
         item_frame = ctk.CTkFrame(self.scrollable_frame)
         item_frame.pack(fill="x", pady=2, padx=(indent, 0))
 
-        lbl = ctk.CTkLabel(item_frame, text=item['title'], anchor="w")
+        title_text = f"📄 {item['title']}"
+        lbl = ctk.CTkLabel(item_frame, text=title_text, anchor="w")
         lbl.pack(side="left", padx=10, pady=8, fill="x", expand=True)
         
         # Botão para copiar apenas para facilitar teste na UI
