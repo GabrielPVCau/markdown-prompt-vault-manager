@@ -85,13 +85,23 @@ class FolderGroup(ctk.CTkFrame):
     def _toggle(self, event: object = None) -> None:
         """Alterna expandido/colapsado."""
         if self._is_expanded:
-            self._items_container.pack_forget()
-            self._chevron.configure(text="▸")
-            self._is_expanded = False
+            self.collapse()
         else:
+            self.expand()
+
+    def expand(self) -> None:
+        """Expande o grupo (mostra os itens)."""
+        if not self._is_expanded:
             self._items_container.pack(fill="x", padx=(SPACING["md"], 0))
             self._chevron.configure(text="▾")
             self._is_expanded = True
+
+    def collapse(self) -> None:
+        """Recolhe o grupo (oculta os itens)."""
+        if self._is_expanded:
+            self._items_container.pack_forget()
+            self._chevron.configure(text="▸")
+            self._is_expanded = False
 
     def get_cards(self) -> List[PromptCard]:
         """Retorna os PromptCards deste grupo."""

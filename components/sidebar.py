@@ -12,6 +12,7 @@ from theme import COLORS, FONT_HEADING, FONT_SMALL, SPACING, RADIUS, SIDEBAR_WID
 from components.search_bar import SearchBar
 from components.prompt_card import PromptCard
 from components.folder_group import FolderGroup
+from components.workspace_switcher import WorkspaceSwitcher
 
 
 class Sidebar(ctk.CTkFrame):
@@ -22,6 +23,7 @@ class Sidebar(ctk.CTkFrame):
         on_item_select: Callback ao selecionar um prompt.
         on_reload: Callback ao clicar em recarregar.
         on_new: Callback ao clicar em criar novo prompt.
+        on_workspace_change: Callback ao trocar o Markdown ativo.
     """
 
     def __init__(
@@ -30,6 +32,7 @@ class Sidebar(ctk.CTkFrame):
         on_item_select: Callable[[Dict[str, str]], None],
         on_reload: Callable[[], None],
         on_new: Callable[[], None] = lambda: None,
+        on_workspace_change: Callable[[str], None] = lambda path: None,
     ) -> None:
         super().__init__(
             master,
@@ -42,6 +45,7 @@ class Sidebar(ctk.CTkFrame):
         self._on_item_select = on_item_select
         self._on_reload = on_reload
         self._on_new = on_new
+        self._on_workspace_change = on_workspace_change
         self._all_items: List[Dict[str, str]] = []
         self._cards: List[PromptCard] = []
         self._folder_groups: List[FolderGroup] = []
@@ -80,13 +84,50 @@ class Sidebar(ctk.CTkFrame):
         )
         new_btn.pack(side="right")
 
+        # ── Workspace Switcher (fonte Markdown ativa) ─────────────────────
+        self._workspace_switcher = WorkspaceSwitcher(
+            self,
+            on_workspace_change=self._on_workspace_change,
+        )
+        self._workspace_switcher.pack(fill="x", padx=SPACING["md"], pady=(0, SPACING["md"]))
+
         # ── Barra de Pesquisa ─────────────────────────────────────────────
         self._search_bar = SearchBar(
             self,
             on_search=self._on_search,
-            placeholder="Pesquisar prompts...",
+            placeholder="Pesquisar prompts, pastas, conteúdo...",
         )
-        self._search_bar.pack(fill="x", padx=SPACING["md"], pady=(0, SPACING["md"]))
+        self._search_bar.pack(fill="x", padx=SPACING["md"], pady=(0, SPACING["sm"]))
+
+        # ── Barra de controles (expandir / recolher tudo) ─────────────────
+        controls = ctk.CTkFrame(self, fg_color="transparent", height=22)
+        controls.pack(fill="x", padx=SPACING["md"], pady=(0, SPACING["sm"]))
+
+        self._expand_btn = ctk.CTkButton(
+            controls,
+            text="⊞  Expandir tudo",
+            font=FONT_SMALL,
+            height=24,
+            corner_radius=RADIUS["sm"],
+            fg_color="transparent",
+            hover_color=COLORS["bg_tertiary"],
+            text_color=COLORS["text_secondary"],
+            command=self.expand_all,
+        )
+        self._expand_btn.pack(side="left", expand=True, fill="x", padx=(0, 2))
+
+        self._collapse_btn = ctk.CTkButton(
+            controls,
+            text="⊟  Recolher tudo",
+            font=FONT_SMALL,
+            height=24,
+            corner_radius=RADIUS["sm"],
+            fg_color="transparent",
+            hover_color=COLORS["bg_tertiary"],
+            text_color=COLORS["text_secondary"],
+            command=self.collapse_all,
+        )
+        self._collapse_btn.pack(side="left", expand=True, fill="x", padx=(2, 0))
 
         # ── Lista Scrollable ──────────────────────────────────────────────
         self._list_frame = ctk.CTkScrollableFrame(
@@ -138,7 +179,12 @@ class Sidebar(ctk.CTkFrame):
         items = self._all_items
         if search_query:
             query_lower = search_query.lower()
-            items = [item for item in items if query_lower in item.get("title", "").lower()]
+            items = [
+                item for item in items
+                if query_lower in item.get("title", "").lower()
+                or query_lower in item.get("folder", "").lower()
+                or query_lower in item.get("text", "").lower()
+            ]
 
         if not items:
             empty_label = ctk.CTkLabel(
@@ -205,6 +251,24 @@ class Sidebar(ctk.CTkFrame):
             card.set_selected(card.item.get("id") == self._selected_item_id)
 
         self._on_item_select(item)
+
+    def expand_all(self) -> None:
+        """Expande todos os grupos de pasta visíveis."""
+        for group in self._folder_groups:
+            group.expand()
+
+    def collapse_all(self) -> None:
+        """Recolhe todos os grupos de pasta visíveis."""
+        for group in self._folder_groups:
+            group.collapse()
+
+    def open_workspace_dialog(self) -> None:
+        """Abre o diálogo de seleção de arquivo Markdown. Usado pelo atalho Ctrl+P."""
+        self._workspace_switcher.open_file_dialog()
+
+    def refresh_workspaces(self) -> None:
+        """Re-sincroniza o dropdown de workspaces com o config."""
+        self._workspace_switcher.refresh()
 
     def focus_search(self) -> None:
         """Delega foco para a barra de pesquisa."""

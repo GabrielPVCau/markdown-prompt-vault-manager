@@ -61,6 +61,7 @@ class MenuManApp(ctk.CTk):
             on_item_select=self._on_item_selected,
             on_reload=self._on_reload,
             on_new=self._on_create_new,
+            on_workspace_change=self._on_workspace_change,
         )
         self._sidebar.pack(side="left", fill="y")
 
@@ -98,6 +99,8 @@ class MenuManApp(ctk.CTk):
         self.bind("<Control-S>", lambda e: self._preview_panel.try_save())
         self.bind("<Escape>", lambda e: self._on_escape())
         self.bind("<Control-c>", lambda e: self._on_copy_shortcut())
+        self.bind("<Control-p>", lambda e: self._sidebar.open_workspace_dialog())
+        self.bind("<Control-P>", lambda e: self._sidebar.open_workspace_dialog())
 
     def _load_data(self) -> None:
         """Carrega itens do data_manager e atualiza a UI."""
@@ -261,6 +264,19 @@ class MenuManApp(ctk.CTk):
 
         self._update_status_bar("Sincronizado")
         ToastNotification(self, message="Prompts e Menu de Contexto atualizados!", toast_type="success")
+
+    def _on_workspace_change(self, path: str) -> None:
+        """Callback ao trocar o vault ativo — recarrega dados e re-sincroniza o registro.
+
+        Args:
+            path: Caminho do novo vault ativo.
+        """
+        self._selected_item = None
+        self._preview_panel.show_empty()
+        self._load_data()
+        registry_manager.update_registry(self._items)
+        self._update_status_bar("Vault alterado")
+        ToastNotification(self, message="Vault alterado e menu sincronizado!", toast_type="success")
 
     def _update_status_bar(self, sync_status: str) -> None:
         """Atualiza a barra de status com contagens atuais.
