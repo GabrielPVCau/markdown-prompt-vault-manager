@@ -12,7 +12,6 @@
   - `config_manager.py`: Lista de vaults conhecidos e vault ativo em `%APPDATA%\MenuMan\config.json`.
   - `recents_manager.py`: Histórico dos prompts copiados (mais recente primeiro), em `%APPDATA%\MenuMan\recents.json`.
   - `registry_manager.py`: Apenas cria/atualiza o atalho `.lnk` na área de trabalho e remove (limpeza one-shot) entradas legadas do menu de contexto. Não cria mais menus.
-  - `migrate_vault.py`: Script que converte um vault no formato agregado antigo para o novo formato (um `.md` por prompt).
 
 ## 3. Padrões de Código e Linting
 - **Convenções de Nomenclatura**: Seguir a PEP 8. `snake_case` para variáveis e funções, `PascalCase` para classes.

@@ -41,18 +41,4 @@ python main.py
 
 Na primeira execução, o app cria um atalho **MenuMan.lnk** na área de trabalho.
 
-## Migração do formato antigo
-
-Versões anteriores guardavam vários prompts por arquivo `.md` (formato agregado
-`### Título` + bloco de código). Para converter um vault antigo para o novo formato
-(um `.md` por prompt), rode:
-
-```powershell
-python migrate_vault.py --dry-run   # confere o que será feito
-python migrate_vault.py             # aplica no vault ativo
-```
-
-Use `--vault "<caminho>"` para apontar um vault específico. A conversão é feita no
-lugar (faça backup antes, se desejar).
-
 > **Dica**: Utilize o PyInstaller (`pyinstaller --noconsole --onefile --name "MenuMan" main.py`) para gerar um executável próprio.
