@@ -1,28 +1,26 @@
 """
-Camada de dados do MenuMan — modelo baseado em Vault (pasta).
+Camada de dados do MenuMan — modelo de "um prompt por arquivo".
 
-Um VAULT é um diretório. Cada SUBPASTA real do vault é uma "pasta" de prompts
-e contém um único arquivo Markdown com todos os prompts daquela pasta. Arquivos
-Markdown soltos na raiz do vault representam prompts sem pasta.
+Um VAULT é um diretório. Cada arquivo Markdown representa UM prompt: o nome do
+arquivo (sem extensão) é o título e o conteúdo do arquivo é o texto cru do prompt
+(sem cabeçalho `###` nem bloco de código). Cada SUBPASTA real do vault é uma
+"pasta" de prompts; arquivos Markdown soltos na raiz são prompts sem pasta.
 
-Formato de cada Markdown: blocos de "header (título) + bloco de código",
-um por prompt:
-
-    ### Título do prompt
-
-    ```
-    conteúdo do prompt
-    ```
+Modelo de item: {'id', 'title', 'text', 'folder', 'path'} onde 'path' é o caminho
+absoluto do arquivo `.md` que materializa o prompt.
 """
 
 import os
+import re
 import hashlib
-from typing import List, Dict, Optional, Tuple
+from typing import List, Dict, Optional
 
 import config_manager
 
-# Nome padrão do Markdown criado na raiz do vault para prompts sem pasta.
-ROOT_MD_NAME = "Prompts.md"
+# Caracteres inválidos para nomes de arquivo no Windows.
+_INVALID_CHARS = '<>:"/\\|?*'
+# Fallback de nome quando o título não gera um nome de arquivo válido.
+_FALLBACK_NAME = "sem-titulo"
 
 
 def _resolve_vault(path: Optional[str]) -> str:
@@ -30,101 +28,102 @@ def _resolve_vault(path: Optional[str]) -> str:
     return path if path else config_manager.get_active()
 
 
-def _stable_id(folder: str, title: str, index: int) -> str:
-    """Gera um id determinístico (estável entre reloads) a partir do conteúdo."""
-    raw = f"{folder}\x00{title}\x00{index}"
-    return hashlib.md5(raw.encode("utf-8")).hexdigest()[:16]
+def _file_id(path: str) -> str:
+    """Gera um id estável a partir do caminho absoluto do arquivo."""
+    return hashlib.md5(os.path.abspath(path).encode("utf-8")).hexdigest()[:16]
 
 
-def _find_single_md(directory: str) -> Optional[str]:
-    """Retorna o caminho do (primeiro) .md de um diretório, não-recursivo.
+def _sanitize_filename(title: str) -> str:
+    """Converte um título em um nome de arquivo seguro para Windows.
 
-    Args:
-        directory: Diretório a inspecionar.
-
-    Returns:
-        Optional[str]: Caminho do Markdown ou None se não houver.
-    """
-    try:
-        names = sorted(
-            n for n in os.listdir(directory)
-            if n.lower().endswith(".md") and os.path.isfile(os.path.join(directory, n))
-        )
-    except OSError:
-        return None
-    return os.path.join(directory, names[0]) if names else None
-
-
-def _list_md_files(directory: str) -> List[str]:
-    """Lista todos os .md de um diretório (não-recursivo), ordenados."""
-    try:
-        return [
-            os.path.join(directory, n)
-            for n in sorted(os.listdir(directory))
-            if n.lower().endswith(".md") and os.path.isfile(os.path.join(directory, n))
-        ]
-    except OSError:
-        return []
-
-
-def _parse_markdown(file_path: str) -> List[Tuple[str, str]]:
-    """Faz o parse de um Markdown retornando pares (título, texto).
-
-    O título é o header (linha fora de bloco de código), com hashtags removidas.
-    A divisão de pasta via "Pasta - Título" NÃO é feita aqui — a pasta provém
-    do diretório (ou da raiz). Mantém-se compatível com o formato legado.
+    Remove caracteres inválidos, colapsa espaços e remove pontos/espaços nas
+    bordas (que o Windows ignora). Retorna um fallback se nada sobrar.
 
     Args:
-        file_path: Caminho do Markdown.
+        title: Título do prompt.
 
     Returns:
-        List[Tuple[str, str]]: Lista de (título, texto).
+        str: Nome de arquivo (sem extensão).
     """
-    results: List[Tuple[str, str]] = []
+    cleaned = "".join(" " if c in _INVALID_CHARS else c for c in title)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip().strip(".")
+    return cleaned or _FALLBACK_NAME
+
+
+def _unique_path(
+    vault: str,
+    folder: str,
+    title: str,
+    exclude: Optional[str] = None,
+) -> str:
+    """Monta um caminho `<vault>/<folder>/<nome>.md` único no diretório.
+
+    Se já existir um arquivo com o mesmo nome (e não for o `exclude`, ou seja, o
+    próprio arquivo sendo editado), acrescenta ` (2)`, ` (3)`… ao nome.
+
+    Args:
+        vault: Diretório raiz do vault.
+        folder: Subpasta (vazio = raiz do vault).
+        title: Título do prompt.
+        exclude: Caminho que NÃO conta como colisão (o próprio arquivo).
+
+    Returns:
+        str: Caminho absoluto disponível para o `.md`.
+    """
+    base_dir = os.path.join(vault, folder) if folder else vault
+    name = _sanitize_filename(title)
+    exclude_norm = os.path.normcase(os.path.abspath(exclude)) if exclude else None
+
+    candidate = os.path.join(base_dir, f"{name}.md")
+    counter = 2
+    while (
+        os.path.exists(candidate)
+        and os.path.normcase(os.path.abspath(candidate)) != exclude_norm
+    ):
+        candidate = os.path.join(base_dir, f"{name} ({counter}).md")
+        counter += 1
+
+    return os.path.abspath(candidate)
+
+
+def _read_prompt(path: str, folder: str) -> Dict[str, str]:
+    """Lê um arquivo `.md` como um item de prompt.
+
+    Args:
+        path: Caminho do arquivo Markdown.
+        folder: Pasta à qual o prompt pertence ("" = raiz).
+
+    Returns:
+        Dict[str, str]: Item {'id', 'title', 'text', 'folder', 'path'}.
+    """
     try:
-        with open(file_path, "r", encoding="utf-8") as f:
-            lines = f.readlines()
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
     except OSError:
-        return results
+        text = ""
 
-    current_header = ""
-    current_text: List[str] = []
-    inside_code_block = False
-
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("```"):
-            if not inside_code_block:
-                inside_code_block = True
-                current_text = []
-            else:
-                inside_code_block = False
-                title = current_header
-                while title.startswith("#"):
-                    title = title[1:].strip()
-                if title:
-                    results.append((title, "".join(current_text).strip()))
-                current_header = ""
-        elif inside_code_block:
-            current_text.append(line)
-        else:
-            if stripped:
-                current_header = stripped
-
-    return results
+    abspath = os.path.abspath(path)
+    title = os.path.splitext(os.path.basename(abspath))[0]
+    return {
+        "id": _file_id(abspath),
+        "title": title,
+        "text": text,
+        "folder": folder,
+        "path": abspath,
+    }
 
 
 def load_items(path: Optional[str] = None) -> List[Dict[str, str]]:
-    """Carrega todos os prompts do vault.
+    """Carrega todos os prompts do vault (um arquivo `.md` = um prompt).
 
-    Varre as subpastas reais do vault (cada uma vira uma "pasta") e os Markdowns
-    soltos na raiz (prompts sem pasta).
+    Varre os Markdowns soltos na raiz (prompts sem pasta) e os Markdowns dentro
+    de cada subpasta real do vault (cada uma vira uma "pasta").
 
     Args:
         path (Optional[str]): Diretório do vault. Se None, usa o vault ativo.
 
     Returns:
-        List[Dict[str, str]]: Itens no formato {'id', 'title', 'text', 'folder'}.
+        List[Dict[str, str]]: Itens no formato {'id', 'title', 'text', 'folder', 'path'}.
     """
     vault = _resolve_vault(path)
     if not os.path.isdir(vault):
@@ -143,119 +142,134 @@ def load_items(path: Optional[str] = None) -> List[Dict[str, str]]:
     for name in entries:
         full = os.path.join(vault, name)
         if os.path.isfile(full) and name.lower().endswith(".md"):
-            for title, text in _parse_markdown(full):
-                items.append({
-                    "id": _stable_id("", title, len(items)),
-                    "title": title,
-                    "text": text,
-                    "folder": "",
-                })
+            items.append(_read_prompt(full, ""))
 
-    # ── Subpastas reais → pastas de prompts ────────────────────────────────
+    # ── Subpastas reais → pastas de prompts (um nível) ─────────────────────
     for name in entries:
         full = os.path.join(vault, name)
         if os.path.isdir(full):
-            folder = name
-            for md in _list_md_files(full):
-                for title, text in _parse_markdown(md):
-                    items.append({
-                        "id": _stable_id(folder, title, len(items)),
-                        "title": title,
-                        "text": text,
-                        "folder": folder,
-                    })
+            try:
+                sub_entries = sorted(os.listdir(full))
+            except OSError:
+                continue
+            for sub_name in sub_entries:
+                sub_full = os.path.join(full, sub_name)
+                if os.path.isfile(sub_full) and sub_name.lower().endswith(".md"):
+                    items.append(_read_prompt(sub_full, name))
 
+    items.sort(key=lambda it: (it["folder"].lower(), it["title"].lower()))
     return items
 
 
-def get_text_by_title(title: str, path: Optional[str] = None) -> Optional[str]:
-    """Busca o texto de um item pelo título (usado pelo modo CLI silencioso).
+def _write_file(path: str, text: str) -> None:
+    """Escreve o texto cru em um arquivo `.md`, criando diretórios se preciso."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
+def create_item(
+    title: str,
+    text: str,
+    folder: str = "",
+    path: Optional[str] = None,
+) -> Dict[str, str]:
+    """Cria um novo prompt como um arquivo `.md` individual.
 
     Args:
-        title (str): Título do item.
-        path (Optional[str]): Diretório do vault. Se None, usa o vault ativo.
+        title: Título do prompt (vira o nome do arquivo).
+        text: Conteúdo cru do prompt.
+        folder: Subpasta de destino ("" = raiz do vault).
+        path: Diretório do vault. Se None, usa o vault ativo.
 
     Returns:
-        Optional[str]: O texto se encontrado, None caso contrário.
-    """
-    for item in load_items(path):
-        if item.get("title") == title:
-            return item.get("text")
-    return None
-
-
-def _render_markdown(items: List[Dict[str, str]]) -> str:
-    """Serializa uma lista de itens no formato header + bloco de código."""
-    lines: List[str] = []
-    for item in items:
-        title = item.get("title", "").strip()
-        text = item.get("text", "")
-        lines.append(f"### {title}")
-        lines.append("")
-        lines.append("```")
-        lines.append(text)
-        lines.append("```")
-        lines.append("")
-    return "\n".join(lines)
-
-
-def _write_md(file_path: str, content: str) -> None:
-    """Escreve conteúdo em um Markdown, criando diretórios se necessário."""
-    os.makedirs(os.path.dirname(file_path), exist_ok=True)
-    with open(file_path, "w", encoding="utf-8") as f:
-        f.write(content)
-
-
-def save_items(items: List[Dict[str, str]], path: Optional[str] = None) -> bool:
-    """Persiste os itens no vault, materializando pastas como diretórios reais.
-
-    Cada pasta vira um subdiretório do vault contendo um único Markdown com seus
-    prompts; itens sem pasta vão para um Markdown na raiz do vault. Markdowns de
-    pastas que ficaram sem itens são esvaziados (não deletados).
-
-    Args:
-        items (List[Dict[str, str]]): Itens a salvar.
-        path (Optional[str]): Diretório do vault. Se None, usa o vault ativo.
-
-    Returns:
-        bool: True se salvo com sucesso, False em caso de erro.
+        Dict[str, str]: Item criado {'id', 'title', 'text', 'folder', 'path'}.
     """
     vault = _resolve_vault(path)
+    folder = (folder or "").strip()
+    target = _unique_path(vault, folder, title)
+    _write_file(target, text)
+    return {
+        "id": _file_id(target),
+        "title": title,
+        "text": text,
+        "folder": folder,
+        "path": target,
+    }
 
-    try:
-        from collections import defaultdict
-        groups: "defaultdict[str, List[Dict[str, str]]]" = defaultdict(list)
-        for item in items:
-            groups[item.get("folder", "").strip()].append(item)
 
-        os.makedirs(vault, exist_ok=True)
+def update_item(
+    item: Dict[str, str],
+    new_title: str,
+    new_text: str,
+    new_folder: str = "",
+    path: Optional[str] = None,
+) -> Dict[str, str]:
+    """Atualiza um prompt existente, renomeando/movendo o arquivo se necessário.
 
-        # ── Raiz (prompts sem pasta) ───────────────────────────────────────
-        root_md = _find_single_md(vault) or os.path.join(vault, ROOT_MD_NAME)
-        _write_md(root_md, _render_markdown(groups.get("", [])))
+    Se o título ou a pasta mudarem, escreve no novo caminho e remove o antigo.
+    Caso contrário, apenas sobrescreve o conteúdo. Modifica `item` in-place.
 
-        # ── Pastas (subdiretórios reais) ───────────────────────────────────
-        written_dirs = set()
-        for folder, folder_items in groups.items():
-            if not folder:
-                continue
-            folder_dir = os.path.join(vault, folder)
-            target_md = _find_single_md(folder_dir) or os.path.join(folder_dir, f"{folder}.md")
-            _write_md(target_md, _render_markdown(folder_items))
-            written_dirs.add(folder_dir)
+    Args:
+        item: Item original (deve conter 'path').
+        new_title: Novo título.
+        new_text: Novo conteúdo.
+        new_folder: Nova pasta ("" = raiz).
+        path: Diretório do vault. Se None, usa o vault ativo.
 
-        # ── Esvaziar Markdowns de pastas existentes que ficaram sem itens ──
+    Returns:
+        Dict[str, str]: O mesmo item, atualizado.
+    """
+    vault = _resolve_vault(path)
+    new_folder = (new_folder or "").strip()
+    old_path = item.get("path")
+
+    target = _unique_path(vault, new_folder, new_title, exclude=old_path)
+    _write_file(target, new_text)
+
+    if old_path and os.path.normcase(os.path.abspath(old_path)) != os.path.normcase(target):
         try:
-            for name in os.listdir(vault):
-                sub = os.path.join(vault, name)
-                if os.path.isdir(sub) and sub not in written_dirs:
-                    existing = _find_single_md(sub)
-                    if existing:
-                        _write_md(existing, "")
+            os.remove(old_path)
+            _prune_empty_dir(os.path.dirname(old_path), vault)
         except OSError:
             pass
 
-        return True
-    except Exception as e:
-        print(f"Erro ao salvar no vault: {e}")
+    item["title"] = new_title
+    item["text"] = new_text
+    item["folder"] = new_folder
+    item["path"] = target
+    item["id"] = _file_id(target)
+    return item
+
+
+def delete_item(item: Dict[str, str], path: Optional[str] = None) -> bool:
+    """Exclui o arquivo `.md` de um prompt do disco.
+
+    Args:
+        item: Item a excluir (deve conter 'path').
+        path: Diretório do vault. Se None, usa o vault ativo.
+
+    Returns:
+        bool: True se removido com sucesso, False caso contrário.
+    """
+    target = item.get("path")
+    if not target or not os.path.isfile(target):
         return False
+    try:
+        os.remove(target)
+        _prune_empty_dir(os.path.dirname(target), _resolve_vault(path))
+        return True
+    except OSError as e:
+        print(f"Erro ao excluir prompt: {e}")
+        return False
+
+
+def _prune_empty_dir(directory: str, vault: str) -> None:
+    """Remove `directory` se for uma subpasta vazia do vault (nunca o vault em si)."""
+    try:
+        vault_norm = os.path.normcase(os.path.abspath(vault))
+        dir_norm = os.path.normcase(os.path.abspath(directory))
+        if dir_norm != vault_norm and os.path.isdir(directory) and not os.listdir(directory):
+            os.rmdir(directory)
+    except OSError:
+        pass

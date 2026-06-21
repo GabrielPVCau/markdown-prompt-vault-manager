@@ -1,38 +1,44 @@
 # MenuMan
 
-O **MenuMan** é um utilitário desktop focado no Windows que adiciona um gerenciador de textos rápidos diretamente no menu de contexto (botão direito) do sistema operacional. Com ele, você pode salvar textos frequentes (como assinaturas, chaves Pix ou respostas padrão) e copiá-los de forma instantânea e 100% invisível em qualquer pasta ou arquivo.
+O **MenuMan** é um gerenciador de textos/prompts frequentes para desktop (Windows).
+Salve textos que você usa o tempo todo (assinaturas, chaves Pix, respostas padrão,
+prompts) e copie-os com um clique numa interface limpa, com busca, pastas e uma
+seção de **Recentes**.
 
-O aplicativo utiliza a arquitetura nativa de Registro do Windows (`HKCU`) para criar menus em cascata perfeitamente integrados ao sistema sem precisar pedir privilégios de Administrador. Todas as notificações ocorrem silenciosamente no canto da tela sem perturbar a navegação.
+Os dados ficam em um **vault** (uma pasta no disco): **cada prompt é um arquivo
+`.md`** — o nome do arquivo é o título e o conteúdo é o texto. Cada subpasta do
+vault vira uma pasta de prompts. Isso torna o vault totalmente compatível com
+editores de Markdown como o Obsidian.
 
 ## Tecnologias
 
 - **Python 3.x**
-- **CustomTkinter**: Interface gráfica (UI) moderna com temas do sistema.
-- **winreg**: Gerenciador nativo de Registro do Windows para a criação dos submenus.
-- **win11toast**: Sistema de notificações assíncronas do Windows.
-- **pyperclip**: Motor de cópia para a área de transferência.
+- **CustomTkinter**: Interface gráfica (UI) moderna com tema dark.
 
 ## Instalação
 
 1. Clone o repositório ou baixe os arquivos fonte.
 2. Certifique-se de ter o Python 3.x instalado.
-3. Instale as bibliotecas necessárias através do comando:
+3. Instale as dependências:
 ```powershell
 pip install -r requirements.txt
 ```
 
 ## Como Usar
 
-### Configurando o Menu (UI)
-Execute o arquivo principal para abrir a Interface de Gerenciamento:
+Execute o aplicativo:
 ```powershell
 python main.py
 ```
-Nessa tela você pode Adicionar, Editar ou Excluir os títulos e textos que deseja. Sempre que uma mudança for feita na tela, o Registro do Windows será atualizado automaticamente em background.
 
-### Copiando um Texto
-1. Clique com o botão direito em sua Área de Trabalho, em qualquer pasta ou arquivo.
-2. Posicione o mouse sobre o menu **MenuMan**.
-3. Selecione a opção que você cadastrou. O texto será copiado automaticamente para sua Área de Transferência e um pequeno Toast de confirmação silencioso será exibido.
+- **Adicionar / Editar / Excluir**: use o botão **+** e o painel de edição. Cada
+  alteração grava direto no arquivo `.md` correspondente dentro do vault.
+- **Copiar**: selecione um prompt e clique em **Copiar** (ou `Ctrl+C`). O prompt
+  copiado entra na seção **🕘 Recentes**, que lista os últimos 10 prompts copiados,
+  do mais recente para o mais antigo.
+- **Busca**: `Ctrl+F` para filtrar por título, pasta ou conteúdo.
+- **Vault**: troque/abra/crie vaults pelo seletor no topo da barra lateral (`Ctrl+P`).
 
-> **Dica**: Utilize o PyInstaller (`pyinstaller --noconsole --onefile --name "MenuMan" main.py`) para gerar um executável próprio e eliminar o console inteiramente ao abrir a UI ou usar o contexto.
+Na primeira execução, o app cria um atalho **MenuMan.lnk** na área de trabalho.
+
+> **Dica**: Utilize o PyInstaller (`pyinstaller --noconsole --onefile --name "MenuMan" main.py`) para gerar um executável próprio.
