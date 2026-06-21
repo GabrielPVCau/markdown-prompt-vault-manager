@@ -47,6 +47,7 @@ class Sidebar(ctk.CTkFrame):
         self._on_new = on_new
         self._on_workspace_change = on_workspace_change
         self._all_items: List[Dict[str, str]] = []
+        self._recent_items: List[Dict[str, str]] = []
         self._cards: List[PromptCard] = []
         self._folder_groups: List[FolderGroup] = []
         self._selected_item_id: Optional[str] = None
@@ -159,13 +160,19 @@ class Sidebar(ctk.CTkFrame):
         """Filtra a lista de prompts com base na query de pesquisa."""
         self._render_items(query)
 
-    def set_items(self, items: List[Dict[str, str]]) -> None:
-        """Define a lista completa de itens e renderiza.
+    def set_items(
+        self,
+        items: List[Dict[str, str]],
+        recent_items: Optional[List[Dict[str, str]]] = None,
+    ) -> None:
+        """Define a lista completa de itens (e os recentes) e renderiza.
 
         Args:
             items: Lista de dicionários de itens.
+            recent_items: Itens recentes já ordenados (mais recente primeiro).
         """
         self._all_items = items
+        self._recent_items = recent_items or []
         self._render_items(self._search_bar.get_query())
 
     def _render_items(self, search_query: str = "") -> None:
@@ -195,6 +202,10 @@ class Sidebar(ctk.CTkFrame):
             )
             empty_label.pack(pady=SPACING["2xl"])
             return
+
+        # ── Seção Recentes (apenas sem busca ativa) ───────────────────────
+        if not search_query and self._recent_items:
+            self._render_recents()
 
         # Agrupar por pasta
         folders: defaultdict[str, List[Dict[str, str]]] = defaultdict(list)
@@ -241,6 +252,32 @@ class Sidebar(ctk.CTkFrame):
                 if card.item.get("id") == self._selected_item_id:
                     card.set_selected(True)
                     break
+
+    def _render_recents(self) -> None:
+        """Renderiza a seção fixa '🕘 Recentes' no topo da lista."""
+        header = ctk.CTkLabel(
+            self._list_frame,
+            text="🕘  Recentes",
+            font=("Segoe UI", 11, "bold"),
+            text_color=COLORS["text_primary"],
+            anchor="w",
+        )
+        header.pack(fill="x", padx=(SPACING["sm"], 0), pady=(SPACING["xs"], 2))
+
+        container = ctk.CTkFrame(self._list_frame, fg_color="transparent", corner_radius=0)
+        container.pack(fill="x", padx=(SPACING["md"], 0))
+
+        for item in self._recent_items:
+            card = PromptCard(
+                container,
+                item=item,
+                on_select=self._handle_item_select,
+            )
+            card.pack(fill="x")
+            self._cards.append(card)
+
+        sep = ctk.CTkFrame(self._list_frame, height=1, fg_color=COLORS["border"])
+        sep.pack(fill="x", pady=(SPACING["sm"], 2), padx=SPACING["sm"])
 
     def _handle_item_select(self, item: Dict[str, str]) -> None:
         """Gerencia a seleção visual e propaga o callback."""

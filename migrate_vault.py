@@ -1,13 +1,14 @@
 """
-Script de migração: arquivo único legado -> estrutura de vault em pastas reais.
+Script de migração: vault agregado -> vault com "um prompt por arquivo".
 
-Lê o Markdown legado (formato '### Pasta - Título' + bloco de código, tudo em um
-único arquivo) e materializa a nova estrutura: cada pasta vira um subdiretório
-real do vault contendo um único '.md'; prompts sem pasta vão para 'Prompts.md'
-na raiz.
+Lê o formato ANTIGO do vault (cada `.md` continha vários prompts no formato
+'### Título' + bloco de código) e materializa o formato NOVO: cada prompt vira um
+arquivo `.md` individual cujo nome é o título e o conteúdo é o texto cru. As
+pastas (subdiretórios) são preservadas; prompts soltos na raiz continuam na raiz.
 
-Faz BACKUP do arquivo original antes de qualquer escrita. Suporta --dry-run para
-inspecionar o resultado sem tocar no disco.
+A conversão é feita NO LUGAR no vault: os `.md` agregados de origem são removidos
+após a geração dos arquivos individuais. Suporta --dry-run para inspecionar sem
+tocar no disco.
 
 Uso:
     python migrate_vault.py [--vault "<caminho>"] [--dry-run]
@@ -15,9 +16,7 @@ Uso:
 
 import os
 import sys
-import shutil
 import argparse
-from datetime import datetime
 from collections import defaultdict
 from typing import List, Dict
 
@@ -25,22 +24,25 @@ import config_manager
 import data_manager
 
 
-def parse_legacy(file_path: str) -> List[Dict[str, str]]:
-    """Faz o parse do arquivo legado dividindo 'Pasta - Título' no header.
+def _parse_aggregated_md(file_path: str) -> List[Dict[str, str]]:
+    """Faz o parse do formato agregado antigo: pares (título, texto).
 
-    Esta é a lógica ORIGINAL do MenuMan (split por ' - '), usada apenas aqui
-    para extrair as pastas do arquivo monolítico.
+    O título é o header (linha fora de bloco de código, sem `#`); o texto é o
+    conteúdo do bloco de código que o segue.
 
     Args:
-        file_path: Caminho do Markdown legado.
+        file_path: Caminho do Markdown agregado.
 
     Returns:
-        List[Dict[str, str]]: Itens {'title', 'text', 'folder'}.
+        List[Dict[str, str]]: Itens {'title', 'text'}.
     """
-    with open(file_path, "r", encoding="utf-8") as f:
-        lines = f.readlines()
+    try:
+        with open(file_path, "r", encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        return []
 
-    items: List[Dict[str, str]] = []
+    results: List[Dict[str, str]] = []
     current_header = ""
     current_text: List[str] = []
     inside_code_block = False
@@ -53,34 +55,47 @@ def parse_legacy(file_path: str) -> List[Dict[str, str]]:
                 current_text = []
             else:
                 inside_code_block = False
-                folder = ""
                 title = current_header
-                if " - " in current_header:
-                    parts = current_header.split(" - ", 1)
-                    folder = parts[0].strip()
-                    title = parts[1].strip()
-                else:
-                    title = current_header.strip()
-                if title or folder:
-                    items.append({
-                        "title": title,
-                        "text": "".join(current_text).strip(),
-                        "folder": folder,
-                    })
+                while title.startswith("#"):
+                    title = title[1:].strip()
+                if title:
+                    results.append({"title": title, "text": "".join(current_text).strip()})
                 current_header = ""
         elif inside_code_block:
             current_text.append(line)
         else:
             if stripped:
-                while stripped.startswith("#"):
-                    stripped = stripped[1:].strip()
                 current_header = stripped
 
-    return items
+    return results
+
+
+def _collect_aggregated_files(vault: str) -> List[Dict[str, str]]:
+    """Lista os `.md` agregados do vault com sua pasta correspondente.
+
+    Args:
+        vault: Diretório raiz do vault.
+
+    Returns:
+        List[Dict[str, str]]: Entradas {'path', 'folder'} (folder "" = raiz).
+    """
+    files: List[Dict[str, str]] = []
+    for name in sorted(os.listdir(vault)):
+        full = os.path.join(vault, name)
+        if os.path.isfile(full) and name.lower().endswith(".md"):
+            files.append({"path": full, "folder": ""})
+        elif os.path.isdir(full):
+            for sub in sorted(os.listdir(full)):
+                sub_full = os.path.join(full, sub)
+                if os.path.isfile(sub_full) and sub.lower().endswith(".md"):
+                    files.append({"path": sub_full, "folder": name})
+    return files
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Migra arquivo legado para vault em pastas.")
+    parser = argparse.ArgumentParser(
+        description="Migra vault agregado para 'um prompt por arquivo'."
+    )
     parser.add_argument("--vault", type=str, default=None, help="Diretório do vault (padrão: vault ativo).")
     parser.add_argument("--dry-run", action="store_true", help="Apenas simula, não escreve nada.")
     args = parser.parse_args()
@@ -90,48 +105,65 @@ def main() -> int:
         print(f"[ERRO] Vault não é um diretório: {vault}")
         return 1
 
-    legacy_md = data_manager._find_single_md(vault)
-    if not legacy_md:
-        print(f"[ERRO] Nenhum .md encontrado na raiz do vault: {vault}")
+    print(f"Vault: {vault}\n")
+
+    # ── (1) Parse de todos os agregados (registrando a origem) ─────────────
+    sources = _collect_aggregated_files(vault)
+    if not sources:
+        print("[ERRO] Nenhum arquivo .md encontrado no vault.")
         return 1
 
-    print(f"Vault:        {vault}")
-    print(f"Arquivo base: {legacy_md}\n")
-
-    items = parse_legacy(legacy_md)
+    items: List[Dict[str, str]] = []
+    for src in sources:
+        for prompt in _parse_aggregated_md(src["path"]):
+            items.append({
+                "title": prompt["title"],
+                "text": prompt["text"],
+                "folder": src["folder"],
+            })
 
     # ── Sumário ────────────────────────────────────────────────────────────
     groups: "defaultdict[str, int]" = defaultdict(int)
     for it in items:
         groups[it["folder"]] += 1
 
+    print(f"Arquivos agregados de origem: {len(sources)}")
     print(f"Total de prompts: {len(items)}")
     print(f"Pastas detectadas: {sum(1 for k in groups if k)}\n")
-    for folder in sorted(groups, key=lambda k: (k == '', k.lower())):
-        label = folder if folder else "(sem pasta -> raiz)"
-        target = (
-            os.path.join(vault, folder, f"{folder}.md") if folder
-            else os.path.join(vault, data_manager.ROOT_MD_NAME)
-        )
-        print(f"  {groups[folder]:>3}x  {label:<35} -> {os.path.relpath(target, vault)}")
+    for folder in sorted(groups, key=lambda k: (k == "", k.lower())):
+        label = folder if folder else "(raiz)"
+        print(f"  {groups[folder]:>3} prompt(s) em {label}")
+
+    if not items:
+        print("\n[ERRO] Nenhum prompt extraído. Nada a fazer.")
+        return 1
 
     if args.dry_run:
+        print("\n[DRY-RUN] Arquivos que seriam criados:")
+        for it in items:
+            base = data_manager._sanitize_filename(it["title"]) + ".md"
+            rel = os.path.join(it["folder"], base) if it["folder"] else base
+            print(f"  + {rel}")
+        print("\n[DRY-RUN] Arquivos agregados que seriam removidos:")
+        for src in sources:
+            print(f"  - {os.path.relpath(src['path'], vault)}")
         print("\n[DRY-RUN] Nada foi escrito.")
         return 0
 
-    # ── Backup ─────────────────────────────────────────────────────────────
-    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup = f"{legacy_md}.bak-{stamp}"
-    shutil.copy2(legacy_md, backup)
-    print(f"\n[BACKUP] Original salvo em: {backup}")
+    # ── (2) Remover os agregados de origem (evita colisão de nomes) ────────
+    for src in sources:
+        try:
+            os.remove(src["path"])
+        except OSError as e:
+            print(f"[AVISO] Falha ao remover {src['path']}: {e}")
 
-    # ── Materializar estrutura ─────────────────────────────────────────────
-    ok = data_manager.save_items(items, vault)
-    if not ok:
-        print("[ERRO] Falha ao salvar a nova estrutura. O backup permanece intacto.")
-        return 1
+    # ── (3) Escrever cada prompt como arquivo individual ───────────────────
+    created = 0
+    for it in items:
+        data_manager.create_item(it["title"], it["text"], it["folder"], path=vault)
+        created += 1
 
-    print("[OK] Estrutura de pastas materializada.")
+    print(f"\n[OK] {created} prompt(s) gravados como arquivos individuais.")
     return 0
 
 

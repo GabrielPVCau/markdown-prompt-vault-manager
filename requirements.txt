@@ -1,3 +1,1 @@
 customtkinter>=5.2.2
-pyperclip>=1.8.2
-win11toast>=0.33

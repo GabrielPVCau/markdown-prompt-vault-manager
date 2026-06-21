@@ -6,11 +6,11 @@ em um layout Master-Detail com tema dark customizado, atalhos de teclado,
 gerenciamento centralizado de estado e operações CRUD sobre o Markdown.
 """
 
-import uuid
+import os
 import customtkinter as ctk
 from typing import Dict, List, Optional
 import data_manager
-import registry_manager
+import recents_manager
 from theme import apply_theme, COLORS, SPACING
 from components.sidebar import Sidebar
 from components.preview_panel import PreviewPanel
@@ -105,8 +105,34 @@ class MenuManApp(ctk.CTk):
     def _load_data(self) -> None:
         """Carrega itens do data_manager e atualiza a UI."""
         self._items = data_manager.load_items()
-        self._sidebar.set_items(self._items)
+        self._refresh_sidebar()
         self._update_status_bar("Carregado")
+
+    def _refresh_sidebar(self) -> None:
+        """Re-renderiza a sidebar com os itens atuais e a seção de recentes."""
+        self._sidebar.set_items(self._items, self._recent_items())
+
+    def _recent_items(self) -> List[Dict[str, str]]:
+        """Mapeia os caminhos recentes para os itens carregados (ordem preservada).
+
+        Returns:
+            List[Dict[str, str]]: Itens recentes existentes, do mais recente ao
+            mais antigo (no máximo 10).
+        """
+        by_path = {
+            os.path.normcase(it["path"]): it
+            for it in self._items if it.get("path")
+        }
+        recent: List[Dict[str, str]] = []
+        for path in recents_manager.get_recent_paths(10):
+            item = by_path.get(os.path.normcase(path))
+            if item:
+                recent.append(item)
+        return recent
+
+    def _sort_items(self) -> None:
+        """Reordena os itens como o data_manager faz ao carregar do disco."""
+        self._items.sort(key=lambda it: (it["folder"].lower(), it["title"].lower()))
 
     # ══════════════════════════════════════════════════════════════════════
     # Callbacks de Seleção e Navegação
@@ -142,7 +168,7 @@ class MenuManApp(ctk.CTk):
     # ══════════════════════════════════════════════════════════════════════
 
     def _on_copy_text(self, text: str) -> None:
-        """Copia texto para a área de transferência.
+        """Copia texto para a área de transferência e registra o acesso recente.
 
         Args:
             text: Texto a ser copiado.
@@ -150,6 +176,11 @@ class MenuManApp(ctk.CTk):
         self.clipboard_clear()
         self.clipboard_append(text)
         self.update()
+
+        # Copiar é o que marca um prompt como "recente".
+        if self._selected_item and self._selected_item.get("path"):
+            recents_manager.record(self._selected_item["path"])
+            self._refresh_sidebar()
 
         ToastNotification(
             self,
@@ -186,34 +217,24 @@ class MenuManApp(ctk.CTk):
             original: Item original (edição) ou None (criação).
         """
         if original:
-            # Edição: atualiza in-place na lista
-            for item in self._items:
-                if item is original:
-                    item["title"] = new_data["title"]
-                    item["text"] = new_data["text"]
-                    item["folder"] = new_data.get("folder", "")
-                    saved_item = item
-                    break
-            else:
-                return  # Item não encontrado, safety check
+            # Edição: renomeia/move o arquivo se título ou pasta mudarem
+            saved_item = data_manager.update_item(
+                original,
+                new_data["title"],
+                new_data["text"],
+                new_data.get("folder", ""),
+            )
         else:
-            # Criação: novo item
-            saved_item = {
-                "id": str(uuid.uuid4()),
-                "title": new_data["title"],
-                "text": new_data["text"],
-                "folder": new_data.get("folder", ""),
-            }
+            # Criação: novo arquivo .md individual
+            saved_item = data_manager.create_item(
+                new_data["title"],
+                new_data["text"],
+                new_data.get("folder", ""),
+            )
             self._items.append(saved_item)
 
-        # Persistir no Markdown
-        data_manager.save_items(self._items)
-
-        # Atualizar sidebar
-        self._sidebar.set_items(self._items)
-
-        # Atualizar registro do Windows
-        registry_manager.update_registry(self._items)
+        self._sort_items()
+        self._refresh_sidebar()
 
         # Mostrar o item salvo no preview
         self._selected_item = saved_item
@@ -228,18 +249,13 @@ class MenuManApp(ctk.CTk):
         Args:
             item: Dicionário do item a excluir.
         """
+        data_manager.delete_item(item)
         self._items = [i for i in self._items if i is not item]
 
-        # Persistir
-        data_manager.save_items(self._items)
-
         # Atualizar sidebar e preview
-        self._sidebar.set_items(self._items)
+        self._refresh_sidebar()
         self._selected_item = None
         self._preview_panel.show_empty()
-
-        # Atualizar registro
-        registry_manager.update_registry(self._items)
 
         self._update_status_bar("Excluído")
         ToastNotification(self, message="Prompt excluído.", toast_type="info")
@@ -249,24 +265,22 @@ class MenuManApp(ctk.CTk):
     # ══════════════════════════════════════════════════════════════════════
 
     def _on_reload(self) -> None:
-        """Recarrega dados do Markdown e atualiza o registro do Windows."""
+        """Recarrega os prompts do disco."""
         self._items = data_manager.load_items()
-        self._sidebar.set_items(self._items)
-
-        registry_manager.update_registry(self._items)
+        self._refresh_sidebar()
 
         # Reset do preview se o item selecionado não existe mais
         if self._selected_item:
-            titles = {item.get("title") for item in self._items}
-            if self._selected_item.get("title") not in titles:
+            ids = {item.get("id") for item in self._items}
+            if self._selected_item.get("id") not in ids:
                 self._selected_item = None
                 self._preview_panel.show_empty()
 
-        self._update_status_bar("Sincronizado")
-        ToastNotification(self, message="Prompts e Menu de Contexto atualizados!", toast_type="success")
+        self._update_status_bar("Recarregado")
+        ToastNotification(self, message="Prompts recarregados!", toast_type="success")
 
     def _on_workspace_change(self, path: str) -> None:
-        """Callback ao trocar o vault ativo — recarrega dados e re-sincroniza o registro.
+        """Callback ao trocar o vault ativo — recarrega os prompts.
 
         Args:
             path: Caminho do novo vault ativo.
@@ -274,9 +288,8 @@ class MenuManApp(ctk.CTk):
         self._selected_item = None
         self._preview_panel.show_empty()
         self._load_data()
-        registry_manager.update_registry(self._items)
         self._update_status_bar("Vault alterado")
-        ToastNotification(self, message="Vault alterado e menu sincronizado!", toast_type="success")
+        ToastNotification(self, message="Vault alterado!", toast_type="success")
 
     def _update_status_bar(self, sync_status: str) -> None:
         """Atualiza a barra de status com contagens atuais.

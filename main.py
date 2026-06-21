@@ -1,4 +1,3 @@
-import argparse
 import sys
 import ctypes
 
@@ -34,52 +33,28 @@ def check_single_instance() -> bool:
         
     return True
 
-def run_cli(title: str) -> None:
-    """Modo CLI para execução silenciosa via menu de contexto.
-
-    Busca o texto associado ao título e copia para a área de transferência.
-
-    Args:
-        title (str): Título do prompt a ser copiado.
-    """
-    import data_manager
-    import clipboard_manager
-    
-    text = data_manager.get_text_by_title(title)
-    if text:
-        clipboard_manager.copy_to_clipboard_and_notify(title, text)
-
 def run_ui() -> None:
-    """Modo UI para abrir o gerenciador visual e inicializar o registro na primeira vez.
+    """Abre o gerenciador visual, garantindo instância única.
 
-    Garante execução de instância única da interface gráfica e atualiza o registro.
+    Na inicialização: remove entradas legadas do menu de contexto (limpeza
+    one-shot de versões antigas) e cria/atualiza o atalho na área de trabalho.
     """
     if not check_single_instance():
         sys.exit(0)
 
     import ui
     import registry_manager
-    import data_manager
-    
-    # Ao abrir a UI, garante que o registro está sincronizado com os dados atuais
-    # Isso é útil na primeira inicialização ou se a localização do executável mudou.
-    items = data_manager.load_items()
-    registry_manager.update_registry(items)
-    
+
+    # Limpeza única: versões antigas registravam um menu de contexto no Registro.
+    registry_manager.unregister_menu()
+    # Mantém o atalho .lnk que abre o app.
+    registry_manager.create_desktop_shortcut()
+
     ui.start_ui()
 
 def main() -> None:
-    """Ponto de entrada principal para parsing de argumentos e despacho de rotas."""
-    parser = argparse.ArgumentParser(description="MenuMan - Gerenciador de Textos Frequentes")
-    parser.add_argument("--copy", type=str, help="Executa a ação de copiar para um título específico em modo silencioso.")
-    args = parser.parse_args()
-
-    if args.copy:
-        # Modo silencioso (acionado pelo Windows Context Menu)
-        run_cli(args.copy)
-    else:
-        # Modo visual
-        run_ui()
+    """Ponto de entrada principal — abre a interface gráfica."""
+    run_ui()
 
 if __name__ == "__main__":
     main()

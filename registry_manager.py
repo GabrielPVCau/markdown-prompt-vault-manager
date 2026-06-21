@@ -1,9 +1,20 @@
+"""
+Módulo de integração com o Windows do MenuMan.
+
+Responsável por (1) criar/atualizar o atalho `.lnk` na área de trabalho que abre
+o app e (2) remover quaisquer entradas legadas do menu de contexto em cascata que
+versões anteriores tenham deixado no Registro do Windows.
+
+O MenuMan não cria mais menus de contexto — `unregister_menu` existe apenas como
+limpeza única (one-shot) das entradas antigas.
+"""
+
 import winreg
 import sys
 import os
 import subprocess
-from typing import List, Dict
 
+# Caminhos legados onde versões antigas registravam o menu de contexto.
 BASE_PATHS = [
     r"Software\Classes\Directory\Background\shell",
     r"Software\Classes\*\shell",
@@ -117,110 +128,3 @@ def unregister_menu() -> None:
             _delete_key_recursively(classes_key, "MenuManCascade")
     except OSError:
         pass
-
-def update_registry(items: List[Dict[str, str]]) -> None:
-    """
-    Atualiza o menu em cascata no Registro do Windows com base na lista de itens atual.
-
-    Args:
-        items (List[Dict[str, str]]): Lista de textos frequentes.
-    """
-    unregister_menu()
-    
-    if getattr(sys, 'frozen', False):
-        python_exe = sys.executable
-        command_base = f'"{python_exe}" --copy'
-    else:
-        python_exe = sys.executable
-        if python_exe.lower().endswith("python.exe"):
-            python_exe = python_exe[:-10] + "pythonw.exe"
-        main_script = os.path.abspath(os.path.join(os.path.dirname(__file__), "main.py"))
-        command_base = f'"{python_exe}" "{main_script}" --copy'
-
-    cascade_base = r"Software\Classes\MenuManCascade"
-    
-    try:
-        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, cascade_base) as cascade_key:
-            winreg.SetValueEx(cascade_key, "MUIVerb", 0, winreg.REG_SZ, "MenuMan")
-            
-            shell_path = f"{cascade_base}\\shell"
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, shell_path) as shell_key:
-                
-                manage_path = f"{shell_path}\\00_manage"
-                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, manage_path) as manage_key:
-                    winreg.SetValue(manage_key, "", winreg.REG_SZ, "⚙️ Configurar MenuMan...")
-                    winreg.SetValueEx(manage_key, "Icon", 0, winreg.REG_SZ, "shell32.dll,315")
-                    
-                    manage_cmd_path = f"{manage_path}\\command"
-                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, manage_cmd_path) as m_cmd_key:
-                        ui_cmd = f'"{python_exe}" "{main_script}"' if not getattr(sys, 'frozen', False) else f'"{python_exe}"'
-                        winreg.SetValue(m_cmd_key, "", winreg.REG_SZ, ui_cmd)
-
-                from collections import defaultdict
-                folders = defaultdict(list)
-                root_items = []
-                
-                for item in items:
-                    folder = item.get('folder', '').strip()
-                    if folder:
-                        folders[folder].append(item)
-                    else:
-                        root_items.append(item)
-                        
-                item_counter = 1
-                
-                for folder_name, folder_items in folders.items():
-                    folder_id = f"folder_{item_counter:03d}"
-                    item_counter += 1
-                    
-                    folder_path = f"{shell_path}\\{folder_id}"
-                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, folder_path) as folder_key:
-                        winreg.SetValueEx(folder_key, "MUIVerb", 0, winreg.REG_SZ, folder_name)
-                        winreg.SetValueEx(folder_key, "Icon", 0, winreg.REG_SZ, "shell32.dll,4")
-                        winreg.SetValueEx(folder_key, "SubCommands", 0, winreg.REG_SZ, "")
-                        
-                        folder_shell_path = f"{folder_path}\\shell"
-                        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, folder_shell_path) as folder_shell_key:
-                            for sub_idx, item in enumerate(folder_items):
-                                sub_item_id = f"subitem_{sub_idx+1:03d}"
-                                item_path = f"{folder_shell_path}\\{sub_item_id}"
-                                
-                                with winreg.CreateKey(winreg.HKEY_CURRENT_USER, item_path) as item_key:
-                                    winreg.SetValue(item_key, "", winreg.REG_SZ, item['title'])
-                                    winreg.SetValueEx(item_key, "MUIVerb", 0, winreg.REG_SZ, item['title'])
-                                    winreg.SetValueEx(item_key, "Icon", 0, winreg.REG_SZ, "shell32.dll,1")
-                                    command_path = f"{item_path}\\command"
-                                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, command_path) as cmd_key:
-                                        safe_title = item['title'].replace('"', '\\"')
-                                        command_str = f'{command_base} "{safe_title}"'
-                                        winreg.SetValue(cmd_key, "", winreg.REG_SZ, command_str)
-
-                for item in root_items:
-                    root_item_id = f"item_{item_counter:03d}"
-                    item_counter += 1
-                    
-                    item_path = f"{shell_path}\\{root_item_id}"
-                    
-                    with winreg.CreateKey(winreg.HKEY_CURRENT_USER, item_path) as item_key:
-                        winreg.SetValue(item_key, "", winreg.REG_SZ, item['title'])
-                        winreg.SetValueEx(item_key, "MUIVerb", 0, winreg.REG_SZ, item['title'])
-                        winreg.SetValueEx(item_key, "Icon", 0, winreg.REG_SZ, "shell32.dll,1")
-                        
-                        command_path = f"{item_path}\\command"
-                        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, command_path) as cmd_key:
-                            safe_title = item['title'].replace('"', '\\"')
-                            command_str = f'{command_base} "{safe_title}"'
-                            winreg.SetValue(cmd_key, "", winreg.REG_SZ, command_str)
-                            
-        for base in BASE_PATHS:
-            main_path = f"{base}\\{MAIN_KEY_NAME}"
-            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, main_path) as main_key:
-                winreg.SetValueEx(main_key, "MUIVerb", 0, winreg.REG_SZ, "MenuMan")
-                winreg.SetValueEx(main_key, "Icon", 0, winreg.REG_SZ, "shell32.dll,134")
-                winreg.SetValueEx(main_key, "ExtendedSubCommandsKey", 0, winreg.REG_SZ, "MenuManCascade")
-
-        # Cria ou atualiza o atalho na área de trabalho
-        create_desktop_shortcut()
-
-    except Exception as e:
-        print(f"Erro ao registrar menu: {e}")
