@@ -1,30 +1,47 @@
-# Regras Arquiteturais e Diretrizes do Projeto MenuMan
+# Diretrizes do MenuMan
 
-## 1. Tipagem e Documentação
-- **Type Hints**: Obrigatório o uso de type hints (PEP 484) em todas as funções, métodos e classes (ex: `def func(name: str) -> bool:`).
-- **Docstrings**: Utilizar docstrings no padrão Google para todas as classes e funções principais, explicando o propósito, os argumentos e o retorno.
+## Qualidade
 
-## 2. Arquitetura
-- **Separação de Preocupações (SoC)**:
-  - `main.py`: Ponto de entrada. Garante instância única, faz a limpeza one-shot de entradas legadas do menu de contexto, cria o atalho `.lnk` e abre a UI.
-  - `ui.py`: Contém a interface gráfica construída com `customtkinter`. Orquestra estado e CRUD, chamando os controladores; não toca o Registro.
-  - `data_manager.py`: Camada de dados no modelo "um prompt por arquivo". Cada `.md` é um prompt (nome do arquivo = título, conteúdo = texto cru); cada subpasta do vault é uma pasta. Expõe `load_items`, `create_item`, `update_item`, `delete_item`.
-  - `config_manager.py`: Lista de vaults conhecidos e vault ativo em `%APPDATA%\MenuMan\config.json`.
-  - `recents_manager.py`: Histórico dos prompts copiados (mais recente primeiro), em `%APPDATA%\MenuMan\recents.json`.
-  - `registry_manager.py`: Apenas cria/atualiza o atalho `.lnk` na área de trabalho e remove (limpeza one-shot) entradas legadas do menu de contexto. Não cria mais menus.
+- Use type hints em toda função, método e retorno.
+- Documente classes e funções públicas com docstrings objetivas.
+- Mantenha compatibilidade com Python 3.10+ e Windows.
+- Execute `python -m pytest` e `python -m ruff check .` antes de entregar alterações.
 
-## 3. Padrões de Código e Linting
-- **Convenções de Nomenclatura**: Seguir a PEP 8. `snake_case` para variáveis e funções, `PascalCase` para classes.
-- **Tratamento de Erros**:
-  - Falhas de leitura/escrita de arquivos (`.md`, `config.json`, `recents.json`) devem ser capturadas com fallback silencioso ou log, sem quebrar o programa.
-  - Operações no Registro (limpeza/atalho) devem ser tolerantes a falha e nunca abortar a abertura da UI.
+## Arquitetura
 
-## 4. Modelo de Dados (Vault)
-- Um **vault** é um diretório. Cada arquivo `.md` representa **um** prompt: o nome do arquivo (sem extensão) é o título e o conteúdo é o texto cru (sem `###` nem bloco de código).
-- Cada **subpasta** real do vault é uma "pasta" de prompts; `.md` soltos na raiz são prompts sem pasta.
-- Nomes de arquivo são saneados para o Windows (`_sanitize_filename`), com sufixo ` (n)` em caso de colisão.
+- `main.py`: mutex, logging e inicialização não bloqueante.
+- `ui.py`: estado e orquestração da interface; não escreve diretamente no disco.
+- `models.py`: modelos imutáveis e resultados tipados.
+- `data_manager.py`: única API de leitura e CRUD do vault.
+- `vault_index.py`: metadados e índice textual em memória.
+- `config_manager.py`: vaults, janela e flags de migração.
+- `metadata_manager.py`: recentes, favoritos e demais dados descartáveis por vault.
+- `json_store.py`: persistência JSON atômica.
+- `registry_manager.py`: atalho e limpeza one-shot de Registro.
+- `components/`: componentes de interface sem regras de persistência.
 
-## 5. Atalho e Registro
-- O app cria um atalho `MenuMan.lnk` na área de trabalho que abre a UI.
-- A única interação com o Registro é a leitura de `User Shell Folders` (para achar a área de trabalho) e a remoção, na primeira execução desta versão, de entradas legadas do menu de contexto. O MenuMan não cria mais menus de contexto.
+## Regras de dados
 
+- Um arquivo `.md` representa um prompt; o nome é o título e o conteúdo é texto cru UTF-8.
+- Subpastas podem ter qualquer profundidade e são representadas por caminhos relativos.
+- O vault é a fonte de verdade. Nunca grave arquivos auxiliares dentro dele.
+- Valide contenção antes de qualquer escrita, movimento ou exclusão.
+- Nunca siga symlinks durante o escaneamento.
+- Use escrita temporária e `os.replace()` para conteúdo e JSON.
+- Preserve conflitos externos; não sobrescreva um arquivo cuja revisão mudou.
+- Uma falha de leitura não equivale a conteúdo vazio.
+
+## UI e desempenho
+
+- Tkinter só pode ser atualizado na thread principal.
+- I/O de escaneamento e indexação deve ocorrer em workers.
+- Não reconstrua a árvore principal ao copiar ou favoritar.
+- Mantenha a paleta e os tokens centralizados em `theme.py`.
+- Não introduza emojis, gradientes, cores saturadas ou animação decorativa.
+- Todo fluxo precisa funcionar por teclado, com foco visível e texto de erro específico.
+
+## Integração Windows
+
+- A manutenção do atalho e do Registro nunca deve impedir a abertura da UI.
+- Migrações de Registro precisam ser one-shot e versionadas.
+- O MenuMan não cria menus de contexto.

@@ -1,275 +1,267 @@
-"""
-Camada de dados do MenuMan — modelo de "um prompt por arquivo".
+"""Acesso seguro ao vault no modelo de um prompt por Markdown."""
 
-Um VAULT é um diretório. Cada arquivo Markdown representa UM prompt: o nome do
-arquivo (sem extensão) é o título e o conteúdo do arquivo é o texto cru do prompt
-(sem cabeçalho `###` nem bloco de código). Cada SUBPASTA real do vault é uma
-"pasta" de prompts; arquivos Markdown soltos na raiz são prompts sem pasta.
+from __future__ import annotations
 
-Modelo de item: {'id', 'title', 'text', 'folder', 'path'} onde 'path' é o caminho
-absoluto do arquivo `.md` que materializa o prompt.
-"""
-
+import hashlib
 import os
 import re
-import hashlib
-from typing import List, Dict, Optional
+import shutil
+import time
+from contextlib import suppress
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import config_manager
+from models import AppError, DeletedPrompt, ErrorCode, Prompt, PromptDraft, Result
 
-# Caracteres inválidos para nomes de arquivo no Windows.
 _INVALID_CHARS = '<>:"/\\|?*'
-# Fallback de nome quando o título não gera um nome de arquivo válido.
-_FALLBACK_NAME = "sem-titulo"
+_RESERVED_NAMES = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+_MAX_COMPONENT_LENGTH = 120
 
 
-def _resolve_vault(path: Optional[str]) -> str:
-    """Resolve o diretório do vault: o argumento ou o vault ativo no config."""
-    return path if path else config_manager.get_active()
+def _resolve_vault(vault_path: str | None) -> Path:
+    """Resolve o vault explícito ou ativo sem criar diretórios."""
+    value = vault_path or config_manager.get_active()
+    return (
+        Path(value).expanduser().resolve(strict=False)
+        if value
+        else (config_manager.get_data_dir() / "__no_active_vault__").resolve(strict=False)
+    )
 
 
-def _file_id(path: str) -> str:
-    """Gera um id estável a partir do caminho absoluto do arquivo."""
-    return hashlib.md5(os.path.abspath(path).encode("utf-8")).hexdigest()[:16]
+def _contains(root: Path, candidate: Path) -> bool:
+    """Testa contenção real de caminho, inclusive sob Windows."""
+    try:
+        candidate.resolve(strict=False).relative_to(root.resolve(strict=False))
+        return True
+    except ValueError:
+        return False
 
 
-def _sanitize_filename(title: str) -> str:
-    """Converte um título em um nome de arquivo seguro para Windows.
+def _file_id(vault: Path, path: Path) -> str:
+    """Cria ID estável baseado no caminho relativo do vault."""
+    relative = path.resolve(strict=False).relative_to(vault.resolve(strict=False)).as_posix().casefold()
+    return hashlib.blake2b(relative.encode("utf-8"), digest_size=8).hexdigest()
 
-    Remove caracteres inválidos, colapsa espaços e remove pontos/espaços nas
-    bordas (que o Windows ignora). Retorna um fallback se nada sobrar.
+
+def sanitize_filename(title: str) -> str:
+    """Converte um título em componente seguro de nome do Windows.
 
     Args:
-        title: Título do prompt.
+        title: Título fornecido pelo usuário.
 
     Returns:
-        str: Nome de arquivo (sem extensão).
+        Nome sem extensão, seguro e limitado.
     """
-    cleaned = "".join(" " if c in _INVALID_CHARS else c for c in title)
+    cleaned = "".join(" " if character in _INVALID_CHARS or ord(character) < 32 else character for character in title)
     cleaned = re.sub(r"\s+", " ", cleaned).strip().strip(".")
-    return cleaned or _FALLBACK_NAME
+    cleaned = cleaned[:_MAX_COMPONENT_LENGTH].rstrip(" .") or "sem-titulo"
+    if cleaned.upper() in _RESERVED_NAMES:
+        cleaned = f"_{cleaned}"
+    return cleaned
 
 
-def _unique_path(
-    vault: str,
-    folder: str,
-    title: str,
-    exclude: Optional[str] = None,
-) -> str:
-    """Monta um caminho `<vault>/<folder>/<nome>.md` único no diretório.
-
-    Se já existir um arquivo com o mesmo nome (e não for o `exclude`, ou seja, o
-    próprio arquivo sendo editado), acrescenta ` (2)`, ` (3)`… ao nome.
-
-    Args:
-        vault: Diretório raiz do vault.
-        folder: Subpasta (vazio = raiz do vault).
-        title: Título do prompt.
-        exclude: Caminho que NÃO conta como colisão (o próprio arquivo).
-
-    Returns:
-        str: Caminho absoluto disponível para o `.md`.
-    """
-    base_dir = os.path.join(vault, folder) if folder else vault
-    name = _sanitize_filename(title)
-    exclude_norm = os.path.normcase(os.path.abspath(exclude)) if exclude else None
-
-    candidate = os.path.join(base_dir, f"{name}.md")
-    counter = 2
-    while (
-        os.path.exists(candidate)
-        and os.path.normcase(os.path.abspath(candidate)) != exclude_norm
-    ):
-        candidate = os.path.join(base_dir, f"{name} ({counter}).md")
-        counter += 1
-
-    return os.path.abspath(candidate)
+def sanitize_folder(folder: str) -> str:
+    """Normaliza uma pasta relativa, preservando níveis aninhados."""
+    raw = folder.replace("\\", "/").strip(" /")
+    if not raw:
+        return ""
+    parts: list[str] = []
+    for part in raw.split("/"):
+        if part in {"", "."}:
+            continue
+        if part == ".." or Path(part).is_absolute():
+            raise ValueError("A pasta precisa estar dentro do vault.")
+        parts.append(sanitize_filename(part))
+    return "/".join(parts)
 
 
-def _read_prompt(path: str, folder: str) -> Dict[str, str]:
-    """Lê um arquivo `.md` como um item de prompt.
+def _summary(vault: Path, path: Path) -> Prompt:
+    """Cria os metadados leves de um Markdown."""
+    stat = path.stat()
+    relative = path.relative_to(vault)
+    folder = "" if relative.parent == Path(".") else relative.parent.as_posix()
+    return Prompt(
+        id=_file_id(vault, path),
+        title=path.stem,
+        folder=folder,
+        path=path.resolve(strict=False),
+        size=stat.st_size,
+        modified_ns=stat.st_mtime_ns,
+    )
+
+
+def load_items(vault_path: str | None = None) -> list[Prompt]:
+    """Lista recursivamente apenas os metadados dos prompts.
 
     Args:
-        path: Caminho do arquivo Markdown.
-        folder: Pasta à qual o prompt pertence ("" = raiz).
+        vault_path: Vault desejado; usa o ativo quando omitido.
 
     Returns:
-        Dict[str, str]: Item {'id', 'title', 'text', 'folder', 'path'}.
+        Prompts ordenados por pasta e título.
     """
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            text = f.read()
-    except OSError:
-        text = ""
-
-    abspath = os.path.abspath(path)
-    title = os.path.splitext(os.path.basename(abspath))[0]
-    return {
-        "id": _file_id(abspath),
-        "title": title,
-        "text": text,
-        "folder": folder,
-        "path": abspath,
-    }
-
-
-def load_items(path: Optional[str] = None) -> List[Dict[str, str]]:
-    """Carrega todos os prompts do vault (um arquivo `.md` = um prompt).
-
-    Varre os Markdowns soltos na raiz (prompts sem pasta) e os Markdowns dentro
-    de cada subpasta real do vault (cada uma vira uma "pasta").
-
-    Args:
-        path (Optional[str]): Diretório do vault. Se None, usa o vault ativo.
-
-    Returns:
-        List[Dict[str, str]]: Itens no formato {'id', 'title', 'text', 'folder', 'path'}.
-    """
-    vault = _resolve_vault(path)
-    if not os.path.isdir(vault):
-        print(f"Vault não encontrado: {vault}")
+    vault = _resolve_vault(vault_path)
+    if not vault.is_dir():
         return []
-
-    items: List[Dict[str, str]] = []
-
-    try:
-        entries = sorted(os.listdir(vault))
-    except OSError as e:
-        print(f"Erro ao ler vault: {e}")
-        return []
-
-    # ── Markdowns na raiz → prompts sem pasta ──────────────────────────────
-    for name in entries:
-        full = os.path.join(vault, name)
-        if os.path.isfile(full) and name.lower().endswith(".md"):
-            items.append(_read_prompt(full, ""))
-
-    # ── Subpastas reais → pastas de prompts (um nível) ─────────────────────
-    for name in entries:
-        full = os.path.join(vault, name)
-        if os.path.isdir(full):
-            try:
-                sub_entries = sorted(os.listdir(full))
-            except OSError:
+    items: list[Prompt] = []
+    for root, directories, files in os.walk(vault, followlinks=False):
+        directories[:] = sorted(
+            name for name in directories
+            if not name.startswith(".") and not (Path(root) / name).is_symlink()
+        )
+        for name in sorted(files):
+            path = Path(root) / name
+            if path.is_symlink() or path.suffix.casefold() != ".md":
                 continue
-            for sub_name in sub_entries:
-                sub_full = os.path.join(full, sub_name)
-                if os.path.isfile(sub_full) and sub_name.lower().endswith(".md"):
-                    items.append(_read_prompt(sub_full, name))
-
-    items.sort(key=lambda it: (it["folder"].lower(), it["title"].lower()))
+            try:
+                items.append(_summary(vault, path))
+            except (OSError, ValueError):
+                continue
+    items.sort(key=lambda item: (item.folder.casefold(), item.title.casefold()))
     return items
 
 
-def _write_file(path: str, text: str) -> None:
-    """Escreve o texto cru em um arquivo `.md`, criando diretórios se preciso."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text)
+def load_text(prompt: Prompt, vault_path: str | None = None) -> Result[Prompt]:
+    """Carrega sob demanda o texto de um prompt."""
+    vault = _resolve_vault(vault_path)
+    if not _contains(vault, prompt.path):
+        return Result(error=AppError(ErrorCode.OUTSIDE_VAULT, "O arquivo está fora do vault."))
+    try:
+        text = prompt.path.read_text(encoding="utf-8-sig")
+        current = _summary(vault, prompt.path).with_text(text)
+        return Result(value=current)
+    except FileNotFoundError:
+        return Result(error=AppError(ErrorCode.NOT_FOUND, "O prompt não existe mais no disco."))
+    except UnicodeDecodeError as error:
+        return Result(error=AppError(ErrorCode.IO_ERROR, "O prompt não está em UTF-8.", str(error)))
+    except OSError as error:
+        return Result(error=AppError(ErrorCode.IO_ERROR, "Não foi possível ler o prompt.", str(error)))
 
 
-def create_item(
-    title: str,
-    text: str,
-    folder: str = "",
-    path: Optional[str] = None,
-) -> Dict[str, str]:
-    """Cria um novo prompt como um arquivo `.md` individual.
-
-    Args:
-        title: Título do prompt (vira o nome do arquivo).
-        text: Conteúdo cru do prompt.
-        folder: Subpasta de destino ("" = raiz do vault).
-        path: Diretório do vault. Se None, usa o vault ativo.
-
-    Returns:
-        Dict[str, str]: Item criado {'id', 'title', 'text', 'folder', 'path'}.
-    """
-    vault = _resolve_vault(path)
-    folder = (folder or "").strip()
-    target = _unique_path(vault, folder, title)
-    _write_file(target, text)
-    return {
-        "id": _file_id(target),
-        "title": title,
-        "text": text,
-        "folder": folder,
-        "path": target,
-    }
+def _atomic_write(path: Path, text: str) -> None:
+    """Grava texto atomicamente no mesmo diretório do destino."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary: Path | None = None
+    try:
+        with NamedTemporaryFile(
+            "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
+        ) as stream:
+            stream.write(text)
+            stream.flush()
+            os.fsync(stream.fileno())
+            temporary = Path(stream.name)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None and temporary.exists():
+            with suppress(OSError):
+                temporary.unlink()
 
 
-def update_item(
-    item: Dict[str, str],
-    new_title: str,
-    new_text: str,
-    new_folder: str = "",
-    path: Optional[str] = None,
-) -> Dict[str, str]:
-    """Atualiza um prompt existente, renomeando/movendo o arquivo se necessário.
+def _unique_path(vault: Path, folder: str, title: str, exclude: Path | None = None) -> Path:
+    """Escolhe um destino seguro e não conflitante."""
+    base = vault.joinpath(*Path(folder).parts) if folder else vault
+    if not _contains(vault, base):
+        raise ValueError("A pasta está fora do vault.")
+    stem = sanitize_filename(title)
+    target = base / f"{stem}.md"
+    counter = 2
+    exclude_key = os.path.normcase(str(exclude.resolve(strict=False))) if exclude else ""
+    while target.exists() and os.path.normcase(str(target.resolve(strict=False))) != exclude_key:
+        target = base / f"{stem} ({counter}).md"
+        counter += 1
+    return target.resolve(strict=False)
 
-    Se o título ou a pasta mudarem, escreve no novo caminho e remove o antigo.
-    Caso contrário, apenas sobrescreve o conteúdo. Modifica `item` in-place.
 
-    Args:
-        item: Item original (deve conter 'path').
-        new_title: Novo título.
-        new_text: Novo conteúdo.
-        new_folder: Nova pasta ("" = raiz).
-        path: Diretório do vault. Se None, usa o vault ativo.
+def create_item(draft: PromptDraft, vault_path: str | None = None) -> Result[Prompt]:
+    """Cria um prompt e devolve o nome efetivamente persistido."""
+    vault = _resolve_vault(vault_path)
+    if not vault.is_dir():
+        return Result(error=AppError(ErrorCode.NOT_FOUND, "Selecione um vault disponível."))
+    if not draft.title.strip():
+        return Result(error=AppError(ErrorCode.INVALID_INPUT, "Informe um título."))
+    try:
+        folder = sanitize_folder(draft.folder)
+        target = _unique_path(vault, folder, draft.title)
+        _atomic_write(target, draft.text)
+        return Result(value=_summary(vault, target).with_text(draft.text))
+    except (OSError, ValueError) as error:
+        return Result(error=AppError(ErrorCode.IO_ERROR, "Não foi possível criar o prompt.", str(error)))
 
-    Returns:
-        Dict[str, str]: O mesmo item, atualizado.
-    """
-    vault = _resolve_vault(path)
-    new_folder = (new_folder or "").strip()
-    old_path = item.get("path")
 
-    target = _unique_path(vault, new_folder, new_title, exclude=old_path)
-    _write_file(target, new_text)
+def update_item(prompt: Prompt, draft: PromptDraft, vault_path: str | None = None) -> Result[Prompt]:
+    """Atualiza um prompt com detecção de conflito externo."""
+    vault = _resolve_vault(vault_path)
+    if not draft.title.strip():
+        return Result(error=AppError(ErrorCode.INVALID_INPUT, "Informe um título."))
+    if not _contains(vault, prompt.path):
+        return Result(error=AppError(ErrorCode.OUTSIDE_VAULT, "O arquivo está fora do vault."))
+    try:
+        current_stat = prompt.path.stat()
+        if prompt.modified_ns and current_stat.st_mtime_ns != prompt.modified_ns:
+            return Result(error=AppError(ErrorCode.CONFLICT, "O arquivo foi alterado fora do MenuMan. Recarregue antes de salvar."))
+        folder = sanitize_folder(draft.folder)
+        target = _unique_path(vault, folder, draft.title, exclude=prompt.path)
+        old_key = os.path.normcase(str(prompt.path.resolve(strict=False)))
+        new_key = os.path.normcase(str(target))
+        if old_key == new_key:
+            _atomic_write(prompt.path, draft.text)
+        else:
+            _atomic_write(target, draft.text)
+            try:
+                prompt.path.unlink()
+            except OSError:
+                target.unlink(missing_ok=True)
+                raise
+            _prune_empty_dirs(prompt.path.parent, vault)
+        return Result(value=_summary(vault, target).with_text(draft.text))
+    except FileNotFoundError:
+        return Result(error=AppError(ErrorCode.NOT_FOUND, "O prompt não existe mais no disco."))
+    except (OSError, ValueError) as error:
+        return Result(error=AppError(ErrorCode.IO_ERROR, "Não foi possível salvar o prompt.", str(error)))
 
-    if old_path and os.path.normcase(os.path.abspath(old_path)) != os.path.normcase(target):
+
+def delete_item(prompt: Prompt, vault_path: str | None = None) -> Result[DeletedPrompt]:
+    """Move um prompt para a lixeira interna, permitindo desfazer."""
+    vault = _resolve_vault(vault_path)
+    if not _contains(vault, prompt.path):
+        return Result(error=AppError(ErrorCode.OUTSIDE_VAULT, "O arquivo está fora do vault."))
+    try:
+        current = _summary(vault, prompt.path)
+        if prompt.modified_ns and current.modified_ns != prompt.modified_ns:
+            return Result(error=AppError(ErrorCode.CONFLICT, "O arquivo mudou no disco. Recarregue antes de excluir."))
+        trash_dir = config_manager.get_data_dir() / "trash"
+        trash_dir.mkdir(parents=True, exist_ok=True)
+        trash_path = trash_dir / f"{time.time_ns()}-{prompt.path.name}"
+        shutil.move(str(prompt.path), str(trash_path))
+        _prune_empty_dirs(prompt.path.parent, vault)
+        return Result(value=DeletedPrompt(prompt=current, trash_path=trash_path))
+    except FileNotFoundError:
+        return Result(error=AppError(ErrorCode.NOT_FOUND, "O prompt não existe mais no disco."))
+    except OSError as error:
+        return Result(error=AppError(ErrorCode.IO_ERROR, "Não foi possível excluir o prompt.", str(error)))
+
+
+def restore_item(deleted: DeletedPrompt, vault_path: str | None = None) -> Result[Prompt]:
+    """Restaura a última exclusão para o vault."""
+    vault = _resolve_vault(vault_path)
+    try:
+        if not deleted.trash_path.is_file():
+            return Result(error=AppError(ErrorCode.NOT_FOUND, "A cópia para restauração não existe mais."))
+        target = _unique_path(vault, deleted.prompt.folder, deleted.prompt.title)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(deleted.trash_path), str(target))
+        return Result(value=_summary(vault, target))
+    except (OSError, ValueError) as error:
+        return Result(error=AppError(ErrorCode.IO_ERROR, "Não foi possível restaurar o prompt.", str(error)))
+
+
+def _prune_empty_dirs(directory: Path, vault: Path) -> None:
+    """Remove somente diretórios vazios abaixo do vault."""
+    current = directory.resolve(strict=False)
+    root = vault.resolve(strict=False)
+    while current != root and _contains(root, current):
         try:
-            os.remove(old_path)
-            _prune_empty_dir(os.path.dirname(old_path), vault)
+            current.rmdir()
         except OSError:
-            pass
-
-    item["title"] = new_title
-    item["text"] = new_text
-    item["folder"] = new_folder
-    item["path"] = target
-    item["id"] = _file_id(target)
-    return item
-
-
-def delete_item(item: Dict[str, str], path: Optional[str] = None) -> bool:
-    """Exclui o arquivo `.md` de um prompt do disco.
-
-    Args:
-        item: Item a excluir (deve conter 'path').
-        path: Diretório do vault. Se None, usa o vault ativo.
-
-    Returns:
-        bool: True se removido com sucesso, False caso contrário.
-    """
-    target = item.get("path")
-    if not target or not os.path.isfile(target):
-        return False
-    try:
-        os.remove(target)
-        _prune_empty_dir(os.path.dirname(target), _resolve_vault(path))
-        return True
-    except OSError as e:
-        print(f"Erro ao excluir prompt: {e}")
-        return False
-
-
-def _prune_empty_dir(directory: str, vault: str) -> None:
-    """Remove `directory` se for uma subpasta vazia do vault (nunca o vault em si)."""
-    try:
-        vault_norm = os.path.normcase(os.path.abspath(vault))
-        dir_norm = os.path.normcase(os.path.abspath(directory))
-        if dir_norm != vault_norm and os.path.isdir(directory) and not os.listdir(directory):
-            os.rmdir(directory)
-    except OSError:
-        pass
+            break
+        current = current.parent

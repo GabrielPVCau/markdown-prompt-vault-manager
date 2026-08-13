@@ -1,109 +1,77 @@
-"""
-Componente ToastNotification — Notificação in-app com auto-dismiss.
+"""Notificação compacta e neutra com ação opcional."""
 
-Substitui messagebox nativo. Posiciona-se no canto superior direito da janela
-com auto-dismiss após 3 segundos e tipos visuais distintos (success, info, error).
-"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from contextlib import suppress
+from typing import Literal
 
 import customtkinter as ctk
-from typing import Optional, Literal
-from theme import COLORS, FONT_BODY, FONT_BODY_BOLD, SPACING, RADIUS
 
-
-# Mapeamento de tipo → cores e ícone
-_TOAST_STYLES = {
-    "success": {"bg": "#1A2E1A", "border": COLORS["success"], "icon": "✓", "text_color": COLORS["success"]},
-    "info":    {"bg": "#1A1A2E", "border": COLORS["accent"],  "icon": "ℹ", "text_color": COLORS["info"]},
-    "error":   {"bg": "#2E1A1A", "border": COLORS["error"],   "icon": "✕", "text_color": COLORS["error"]},
-}
+from theme import COLORS, FONT_BODY, FONT_BODY_BOLD, RADIUS, SPACING
 
 
 class ToastNotification(ctk.CTkFrame):
-    """Notificação temporária in-app.
+    """Toast único com auto-dismiss e suporte a desfazer."""
 
-    Args:
-        master: Widget pai (geralmente o root CTk).
-        message: Texto da notificação.
-        toast_type: Tipo visual — 'success', 'info' ou 'error'.
-        duration_ms: Tempo de exibição em milissegundos antes do auto-dismiss.
-    """
-
-    _active_toast: Optional["ToastNotification"] = None
+    _active: ToastNotification | None = None
 
     def __init__(
         self,
         master: ctk.CTkBaseClass,
         message: str,
-        toast_type: Literal["success", "info", "error"] = "success",
-        duration_ms: int = 3000,
+        toast_type: Literal["success", "info", "error"] = "info",
+        duration_ms: int = 3500,
+        action_label: str = "",
+        action: Callable[[], None] | None = None,
     ) -> None:
-        style = _TOAST_STYLES.get(toast_type, _TOAST_STYLES["info"])
-
-        # Remove toast anterior se existir
-        if ToastNotification._active_toast is not None:
-            try:
-                ToastNotification._active_toast.destroy()
-            except Exception:
-                pass
-
+        if ToastNotification._active is not None:
+            ToastNotification._active.destroy()
+        semantic = {
+            "success": COLORS["success"],
+            "info": COLORS["accent"],
+            "error": COLORS["danger"],
+        }[toast_type]
         super().__init__(
             master,
-            fg_color=style["bg"],
-            corner_radius=RADIUS["lg"],
+            fg_color=COLORS["surface_raised"],
             border_width=1,
-            border_color=style["border"],
+            border_color=semantic,
+            corner_radius=RADIUS["lg"],
         )
-
-        ToastNotification._active_toast = self
-
-        # ── Layout interno ────────────────────────────────────────────────
-        # Ícone
-        icon_label = ctk.CTkLabel(
-            self,
-            text=style["icon"],
-            font=("Segoe UI", 16, "bold"),
-            text_color=style["text_color"],
-            width=24,
-        )
-        icon_label.pack(side="left", padx=(SPACING["md"], SPACING["sm"]), pady=SPACING["md"])
-
-        # Mensagem
-        msg_label = ctk.CTkLabel(
+        ToastNotification._active = self
+        ctk.CTkLabel(
             self,
             text=message,
             font=FONT_BODY,
             text_color=COLORS["text_primary"],
-            anchor="w",
-        )
-        msg_label.pack(side="left", fill="x", expand=True, padx=(0, SPACING["md"]), pady=SPACING["md"])
-
-        # Botão de fechar
-        close_btn = ctk.CTkButton(
-            self,
-            text="✕",
-            font=("Segoe UI", 11),
-            width=24,
-            height=24,
-            corner_radius=RADIUS["full"],
-            fg_color="transparent",
-            hover_color=COLORS["bg_hover"],
-            text_color=COLORS["text_secondary"],
-            command=self._dismiss,
-        )
-        close_btn.pack(side="right", padx=SPACING["sm"], pady=SPACING["sm"])
-
-        # ── Posicionamento via place no canto superior direito ────────────
-        self.place(relx=1.0, rely=0.0, anchor="ne", x=-SPACING["lg"], y=SPACING["lg"])
-
-        # ── Auto-dismiss ──────────────────────────────────────────────────
+        ).pack(side="left", padx=SPACING["lg"], pady=SPACING["md"])
+        if action and action_label:
+            ctk.CTkButton(
+                self,
+                text=action_label,
+                font=FONT_BODY_BOLD,
+                width=72,
+                height=26,
+                corner_radius=RADIUS["sm"],
+                fg_color="transparent",
+                hover_color=COLORS["surface_hover"],
+                text_color=COLORS["accent_strong"],
+                command=lambda: self._run_action(action),
+            ).pack(side="right", padx=(0, SPACING["sm"]), pady=SPACING["sm"])
+        self.place(relx=1.0, rely=1.0, anchor="se", x=-SPACING["lg"], y=-SPACING["lg"])
         self._dismiss_id = self.after(duration_ms, self._dismiss)
 
+    def _run_action(self, action: Callable[[], None]) -> None:
+        """Executa a ação e fecha o toast."""
+        self._dismiss()
+        action()
+
     def _dismiss(self) -> None:
-        """Remove o toast da interface."""
-        if ToastNotification._active_toast is self:
-            ToastNotification._active_toast = None
-        try:
+        """Fecha o toast de modo idempotente."""
+        if ToastNotification._active is self:
+            ToastNotification._active = None
+        with suppress(ValueError, AttributeError):
             self.after_cancel(self._dismiss_id)
-        except (ValueError, AttributeError):
-            pass
-        self.destroy()
+        if self.winfo_exists():
+            self.destroy()

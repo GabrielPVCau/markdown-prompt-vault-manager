@@ -1,61 +1,86 @@
-import sys
-import ctypes
+"""Ponto de entrada Windows do MenuMan."""
 
-# Referência global para evitar coleta de lixo (garbage collection) do Mutex
-_instance_mutex = None
+from __future__ import annotations
+
+import atexit
+import ctypes
+import logging
+import os
+import threading
+from ctypes import wintypes
+
+import config_manager
+
+_MUTEX_NAME = "Local\\MenuMan.SingleInstance.v2"
+_instance_mutex: int | None = None
+
+
+def _configure_logging() -> None:
+    """Direciona falhas invisíveis do pythonw para um arquivo rotativo simples."""
+    try:
+        directory = config_manager.get_data_dir()
+        directory.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(
+            filename=directory / "menuman.log",
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+        )
+    except OSError:
+        logging.basicConfig(level=logging.CRITICAL)
+
 
 def check_single_instance() -> bool:
-    """Garante que apenas uma única instância do MenuMan esteja em execução.
-
-    Caso uma instância já esteja rodando, tenta encontrar sua janela ativa pelo título,
-    traz ela para o primeiro plano (restaurando caso minimizada) e retorna False.
-    Caso contrário, registra o Mutex do Windows e retorna True.
-
-    Returns:
-        bool: True se for a única instância ativa, False se já houver outra rodando.
-    """
+    """Garante uma única instância e ativa a janela já existente."""
     global _instance_mutex
-    kernel32 = ctypes.windll.kernel32
-    user32 = ctypes.windll.user32
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    kernel32.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel32.CreateMutexW.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handle = kernel32.CreateMutexW(None, True, _MUTEX_NAME)
+    if not handle:
+        logging.warning("Não foi possível criar o mutex: %s", ctypes.get_last_error())
+        return True
+    _instance_mutex = int(handle)
 
-    mutex_name = "Global\\MenuMan_SingleInstance_Mutex_Gabriel"
-    
-    # CreateMutexW: lpMutexAttributes, bInitialOwner, lpName
-    _instance_mutex = kernel32.CreateMutexW(None, True, mutex_name)
-    err = kernel32.GetLastError()
-    
-    if err == 183:
-        hwnd = user32.FindWindowW(None, "MenuMan - Visualizador de Prompts")
+    def close_handle() -> None:
+        if _instance_mutex:
+            kernel32.CloseHandle(wintypes.HANDLE(_instance_mutex))
+
+    atexit.register(close_handle)
+    if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+        hwnd = user32.FindWindowW(None, "MenuMan")
         if hwnd:
-            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.ShowWindow(hwnd, 9)
             user32.SetForegroundWindow(hwnd)
+        close_handle()
+        _instance_mutex = None
         return False
-        
     return True
 
-def run_ui() -> None:
-    """Abre o gerenciador visual, garantindo instância única.
 
-    Na inicialização: remove entradas legadas do menu de contexto (limpeza
-    one-shot de versões antigas) e cria/atualiza o atalho na área de trabalho.
-    """
-    if not check_single_instance():
-        sys.exit(0)
+def _maintenance() -> None:
+    """Executa integração não crítica sem atrasar a janela."""
+    try:
+        import registry_manager
 
-    import ui
-    import registry_manager
+        registry_manager.perform_startup_maintenance()
+    except Exception:
+        logging.exception("Falha na manutenção de inicialização")
 
-    # Limpeza única: versões antigas registravam um menu de contexto no Registro.
-    registry_manager.unregister_menu()
-    # Mantém o atalho .lnk que abre o app.
-    registry_manager.create_desktop_shortcut()
-
-    ui.start_ui()
 
 def main() -> None:
-    """Ponto de entrada principal — abre a interface gráfica."""
-    run_ui()
+    """Abre a UI e agenda manutenção tolerante a falhas."""
+    _configure_logging()
+    if not check_single_instance():
+        return
+    if os.environ.get("MENUMAN_SKIP_MAINTENANCE") != "1":
+        threading.Thread(target=_maintenance, name="menuman-maintenance", daemon=True).start()
+    from ui import start_ui
+
+    start_ui()
+
 
 if __name__ == "__main__":
     main()
-

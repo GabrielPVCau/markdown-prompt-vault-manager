@@ -20,3 +20,11 @@ dist/
 
 # Logs e outros arquivos
 *.log
+
+# Ferramentas locais e testes
+.claude/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/

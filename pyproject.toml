@@ -1,0 +1,49 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "menuman"
+version = "2.0.0"
+description = "Gerenciador Windows de prompts armazenados em Markdown"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["customtkinter>=5.2.2,<6"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9", "ruff>=0.6,<1", "mypy>=1.11,<2"]
+build = ["pyinstaller>=6.10,<7", "pillow>=11,<12"]
+
+[tool.setuptools]
+py-modules = [
+  "config_manager",
+  "data_manager",
+  "json_store",
+  "main",
+  "metadata_manager",
+  "models",
+  "registry_manager",
+  "theme",
+  "ui",
+  "vault_index",
+]
+packages = ["components"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+exclude = ["build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+check_untyped_defs = true
+warn_unused_ignores = true
+exclude = ["build", "dist"]
