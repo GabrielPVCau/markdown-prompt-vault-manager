@@ -87,7 +87,7 @@ class PromptTree(ctk.CTkFrame):
             foreground=COLORS["text_primary"],
             borderwidth=0,
             relief="flat",
-            rowheight=28,
+            rowheight=30,
             font=FONT_BODY,
             bordercolor=COLORS["surface"],
             lightcolor=COLORS["surface"],

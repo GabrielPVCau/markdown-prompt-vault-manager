@@ -89,7 +89,7 @@ class PreviewPanel(ctk.CTkFrame):
             fg_color=COLORS["surface"],
             text_color=COLORS["text_primary"],
             border_width=1,
-            border_color=COLORS["divider"],
+            border_color=COLORS["border"],
             corner_radius=RADIUS["lg"],
             wrap="word",
             scrollbar_button_color=COLORS["surface_raised"],
@@ -140,21 +140,27 @@ class PreviewPanel(ctk.CTkFrame):
             fg_color=COLORS["surface_raised"] if secondary else COLORS["accent"],
             hover_color=COLORS["surface_hover"] if secondary else COLORS["accent_strong"],
             text_color=COLORS["text_secondary"] if secondary else COLORS["canvas"],
+            border_width=1 if secondary else 0,
+            border_color=COLORS["border"] if secondary else None,
         )
 
     def _entry(self, master: ctk.CTkBaseClass, placeholder: str) -> ctk.CTkEntry:
-        """Cria um campo textual coerente."""
-        return ctk.CTkEntry(
+        """Cria um campo textual com destaque em foco."""
+        entry = ctk.CTkEntry(
             master,
             placeholder_text=placeholder,
             font=FONT_BODY,
             height=38,
             corner_radius=RADIUS["md"],
             fg_color=COLORS["surface_raised"],
-            border_color=COLORS["divider"],
+            border_width=1,
+            border_color=COLORS["border"],
             text_color=COLORS["text_primary"],
             placeholder_text_color=COLORS["text_muted"],
         )
+        entry.bind("<FocusIn>", lambda _event: entry.configure(border_color=COLORS["border_focus"]))
+        entry.bind("<FocusOut>", lambda _event: entry.configure(border_color=COLORS["border"]))
+        return entry
 
     def _hide_all(self) -> None:
         """Oculta estados mutuamente exclusivos."""
@@ -284,7 +290,7 @@ class PreviewPanel(ctk.CTkFrame):
         enabled = bool(draft.title) and draft != self._original
         self._save_button.configure(state="normal" if enabled else "disabled")
         if draft.title:
-            self._title_entry.configure(border_color=COLORS["divider"])
+            self._title_entry.configure(border_color=COLORS["border"])
 
     def _handle_save(self) -> None:
         """Valida e propaga o draft."""

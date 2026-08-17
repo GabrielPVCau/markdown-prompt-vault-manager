@@ -10,10 +10,17 @@ from theme import COLORS, FONT_BODY, RADIUS, SPACING
 
 
 class SearchBar(ctk.CTkFrame):
-    """Entrada de pesquisa dark com botão de limpeza."""
+    """Entrada de pesquisa dark com botão de limpeza e borda focada."""
 
     def __init__(self, master: ctk.CTkBaseClass, on_search: Callable[[str], None]) -> None:
-        super().__init__(master, fg_color=COLORS["surface_raised"], corner_radius=RADIUS["md"], height=38)
+        super().__init__(
+            master,
+            fg_color=COLORS["surface_raised"],
+            border_width=1,
+            border_color=COLORS["border"],
+            corner_radius=RADIUS["md"],
+            height=38,
+        )
         self.pack_propagate(False)
         self._on_search = on_search
         self._debounce_id: str | None = None
@@ -28,6 +35,8 @@ class SearchBar(ctk.CTkFrame):
         )
         self._entry.pack(side="left", fill="both", expand=True, padx=(SPACING["md"], SPACING["xs"]))
         self._entry.bind("<KeyRelease>", self._schedule)
+        self._entry.bind("<FocusIn>", self._on_focus_in)
+        self._entry.bind("<FocusOut>", self._on_focus_out)
         self._clear_button = ctk.CTkButton(
             self,
             text="×",
@@ -39,6 +48,14 @@ class SearchBar(ctk.CTkFrame):
             text_color=COLORS["text_muted"],
             command=self.clear,
         )
+
+    def _on_focus_in(self, _event: object = None) -> None:
+        """Destaca sutilmente a borda ao receber foco."""
+        self.configure(border_color=COLORS["border_focus"])
+
+    def _on_focus_out(self, _event: object = None) -> None:
+        """Restaura a borda padrão ao perder foco."""
+        self.configure(border_color=COLORS["border"])
 
     def _schedule(self, _event: object = None) -> None:
         """Agenda a busca após uma curta pausa de digitação."""

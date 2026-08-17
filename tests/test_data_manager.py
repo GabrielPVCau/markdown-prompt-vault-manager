@@ -83,5 +83,31 @@ class DataManagerTests(unittest.TestCase):
         self.assertEqual(restored.value.path.read_text(encoding="utf-8"), "texto")
 
 
+    def test_rejects_empty_title(self) -> None:
+        """Impede criação e atualização com título em branco."""
+        result_create = data_manager.create_item(PromptDraft("   ", "conteúdo"), str(self.vault))
+        self.assertFalse(result_create.ok)
+        self.assertEqual(result_create.error.code, ErrorCode.INVALID_INPUT)
+
+        created = data_manager.create_item(PromptDraft("Válido", "conteúdo"), str(self.vault)).value
+        result_update = data_manager.update_item(created, PromptDraft("   ", "novo"), str(self.vault))
+        self.assertFalse(result_update.ok)
+        self.assertEqual(result_update.error.code, ErrorCode.INVALID_INPUT)
+
+    def test_result_helpers(self) -> None:
+        """Valida construtores de sucesso e falha do Result."""
+        success_res = data_manager.Result.success("valor")
+        self.assertTrue(success_res.ok)
+        self.assertEqual(success_res.value, "valor")
+        self.assertIsNone(success_res.error)
+
+        fail_res = data_manager.Result.failure(ErrorCode.IO_ERROR, "falha de I/O", "detalhe")
+        self.assertFalse(fail_res.ok)
+        self.assertIsNone(fail_res.value)
+        self.assertEqual(fail_res.error.code, ErrorCode.IO_ERROR)
+        self.assertEqual(fail_res.error.message, "falha de I/O")
+        self.assertEqual(fail_res.error.detail, "detalhe")
+
+
 if __name__ == "__main__":
     unittest.main()

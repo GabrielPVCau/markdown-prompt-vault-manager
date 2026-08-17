@@ -29,7 +29,7 @@ class ToastNotification(ctk.CTkFrame):
             ToastNotification._active.destroy()
         semantic = {
             "success": COLORS["success"],
-            "info": COLORS["accent"],
+            "info": COLORS["border_focus"],
             "error": COLORS["danger"],
         }[toast_type]
         super().__init__(

@@ -43,6 +43,16 @@ class Result(Generic[T]):
         """Indica se a operação terminou sem erro."""
         return self.error is None
 
+    @classmethod
+    def success(cls, value: T) -> Result[T]:
+        """Cria um resultado de sucesso."""
+        return cls(value=value)
+
+    @classmethod
+    def failure(cls, code: ErrorCode, message: str, detail: str = "") -> Result[T]:
+        """Cria um resultado com erro estruturado."""
+        return cls(error=AppError(code, message, detail))
+
 
 @dataclass(frozen=True, slots=True)
 class Prompt:

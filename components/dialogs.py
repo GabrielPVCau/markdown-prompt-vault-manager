@@ -59,6 +59,8 @@ def ask_confirm(
         fg_color=COLORS["surface_raised"],
         hover_color=COLORS["surface_hover"],
         text_color=COLORS["text_secondary"],
+        border_width=1,
+        border_color=COLORS["border"],
         command=lambda: close(False),
     ).pack(side="right", padx=(SPACING["sm"], 0))
     ctk.CTkButton(
@@ -69,7 +71,7 @@ def ask_confirm(
         height=34,
         corner_radius=RADIUS["md"],
         fg_color=COLORS["danger"] if danger else COLORS["accent"],
-        hover_color=COLORS["danger"] if danger else COLORS["accent_strong"],
+        hover_color=COLORS["danger_hover"] if danger else COLORS["accent_strong"],
         text_color=COLORS["canvas"],
         command=lambda: close(True),
     ).pack(side="right")
