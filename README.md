@@ -1,6 +1,10 @@
-# MenuMan
+# Markdown Prompt Vault Manager (MenuMan)
 
-MenuMan é um gerenciador desktop para localizar, editar e copiar textos frequentes sem prender os dados a um banco proprietário. Cada prompt é um arquivo `.md`; pastas e subpastas do vault viram a organização visível no aplicativo e continuam compatíveis com Obsidian, Explorer e qualquer editor de texto.
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![CI](https://github.com/GabrielPVCau/markdown-prompt-vault-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/GabrielPVCau/markdown-prompt-vault-manager/actions/workflows/ci.yml)
+[![Code Style: Ruff](https://img.shields.io/badge/Code%20Style-Ruff-261230)](https://docs.astral.sh/ruff/)
+
+> **Gerenciador Local-First de Engenharia de Prompts em Markdown:** aplicação desktop em Python para organizar, indexar, editar e reutilizar prompts estruturados sem lock-in em banco proprietário. Cada prompt é um arquivo `.md` compatível com Git, Obsidian e qualquer editor — com **indexação em background**, **gravação atômica**, **benchmarks de performance** (`benchmarks/benchmark_vault.py`) e **CI automatizado**.
 
 ## Recursos
 
@@ -19,6 +23,8 @@ MenuMan é um gerenciador desktop para localizar, editar e copiar textos frequen
 Requer Python 3.10 ou superior no Windows.
 
 ```powershell
+git clone https://github.com/GabrielPVCau/markdown-prompt-vault-manager.git
+cd markdown-prompt-vault-manager
 python -m pip install .
 python main.py
 ```
@@ -69,3 +75,10 @@ O build padrão usa uma pasta `onedir`, que inicia mais rápido do que um execut
 ```
 
 O resultado fica em `dist\MenuMan\MenuMan.exe`.
+
+---
+
+## Autor
+
+**Gabriel Cau** — Engenheiro de Software & IA Generativa (Python, RAG, Agentes de IA, MCP, Azure OpenAI, Copilot Studio & Power Platform)  
+[LinkedIn](https://www.linkedin.com/in/gabrielcau/) · [GitHub](https://github.com/GabrielPVCau)
