@@ -1,26 +1,51 @@
+[🇺🇸 English](README.md) · [🇧🇷 Português](README.pt-BR.md)
+
 # Markdown Prompt Vault Manager (MenuMan)
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![CI](https://github.com/GabrielPVCau/markdown-prompt-vault-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/GabrielPVCau/markdown-prompt-vault-manager/actions/workflows/ci.yml)
 [![Code Style: Ruff](https://img.shields.io/badge/Code%20Style-Ruff-261230)](https://docs.astral.sh/ruff/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **Gerenciador Local-First de Engenharia de Prompts em Markdown:** aplicação desktop em Python para organizar, indexar, editar e reutilizar prompts estruturados sem lock-in em banco proprietário. Cada prompt é um arquivo `.md` compatível com Git, Obsidian e qualquer editor — com **indexação em background**, **gravação atômica**, **benchmarks de performance** (`benchmarks/benchmark_vault.py`) e **CI automatizado**.
+> **Local-First Markdown Prompt Engineering Manager:** a Windows desktop application in Python to organize, index, edit, and reuse structured prompts with zero proprietary database lock-in. Every prompt is a plain `.md` file compatible with Git, Obsidian, and any editor — featuring **background content indexing**, **atomic writes**, **performance benchmarks** (`benchmarks/benchmark_vault.py`), and **automated CI**.
 
-## Recursos
+## Features
 
-- interface dark minimalista para Windows;
-- carregamento inicial por metadados e conteúdo sob demanda;
-- busca por título, pasta e conteúdo, indexada em segundo plano;
-- pastas aninhadas, favoritos e histórico por vault;
-- criação, edição, renomeação e movimentação com gravação atômica;
-- detecção de alterações externas antes de salvar ou excluir;
-- exclusão recuperável com ação **Desfazer**;
-- múltiplos vaults sem copiar nem apagar as pastas originais;
-- navegação por teclado e atalhos globais.
+- Minimalist dark UI for Windows built with `CustomTkinter`;
+- Metadata-first startup loading with on-demand prompt content reading;
+- Full-text search across title, folder, and prompt body indexed in the background;
+- Nested folders, favorites, and per-vault recent history;
+- Create, edit, rename, and move prompts with atomic file writes (`os.fsync` + `os.replace`);
+- External modification conflict detection (`mtime_ns`) before saving or deleting;
+- Recoverable deletion with an **Undo** action backed by an internal trash folder;
+- Multi-vault workspace switching without copying or deleting original folders;
+- Keyboard-first navigation, global shortcuts, and Windows single-instance enforcement.
 
-## Instalação
+## Architecture
 
-Requer Python 3.10 ou superior no Windows.
+```mermaid
+flowchart LR
+  Main["main.py - Single-Instance & Startup"] --> UI["ui.py - MenuManApp UI & Worker Pool"]
+  Main -.-> Reg["registry_manager.py - Shortcut & Cleanup"]
+  UI --> Index["vault_index.py - Search & BG Content Index"]
+  UI --> Data["data_manager.py - Atomic CRUD & Conflict Guard"]
+  UI --> Cfg["config_manager.py & metadata_manager.py"]
+  Index --> Data
+  Data --> Vault[("Markdown Vault - *.md files")]
+  Data --> Trash[("%APPDATA%/MenuMan/trash")]
+  Cfg --> Json["json_store.py - Atomic JSON Store"]
+  Json --> AppData[("%APPDATA%/MenuMan - config & metadata")]
+```
+
+- **`main.py` & `registry_manager.py`**: Enforces a single Windows instance via a named mutex (`CreateMutexW`), configures logging, and creates `MenuMan.lnk` on the Desktop in a non-blocking background thread.
+- **`ui.py` & `components/`**: Implements the master-detail layout (`Sidebar`, `PreviewPanel`, `WorkspaceSwitcher`, `PromptTree`, `SearchBar`, `ToastNotification`, and dialogs) while dispatching I/O and indexing to a `ThreadPoolExecutor`.
+- **`vault_index.py`**: Maintains the sorted metadata list and runs parallel background content indexing (`build_content_index`) with cancellation support.
+- **`data_manager.py` & `models.py`**: Performs path-contained vault traversal, filename/folder sanitization, atomic writes, external conflict checks, and recoverable trash/restore operations returning typed `Result` objects.
+- **`config_manager.py`, `metadata_manager.py` & `json_store.py`**: Persists workspace list, window geometry, favorites, recents, and expanded folders atomically in `%APPDATA%\MenuMan`.
+
+## Installation
+
+Requires Python 3.10 or later on Windows.
 
 ```powershell
 git clone https://github.com/GabrielPVCau/markdown-prompt-vault-manager.git
@@ -29,38 +54,46 @@ python -m pip install .
 python main.py
 ```
 
-Na primeira execução, abra uma pasta existente ou crie um vault. O aplicativo cria `MenuMan.lnk` na área de trabalho em uma tarefa de manutenção que não bloqueia a janela.
+On first launch, open an existing folder or create a new vault. The app creates `MenuMan.lnk` on your Desktop in a non-blocking startup maintenance task.
 
-## Atalhos
+## Shortcuts
 
-| Atalho | Ação |
+| Shortcut | Action |
 |---|---|
-| `Ctrl+F` | Buscar |
-| `↑` / `↓` | Navegar pela lista |
-| `Enter` | Copiar o prompt selecionado |
-| `Ctrl+N` | Criar prompt |
-| `Ctrl+S` | Salvar |
-| `F2` | Editar |
-| `Delete` | Excluir com recuperação |
-| `Ctrl+P` | Abrir outro vault |
-| `Ctrl+R` | Recarregar o vault |
-| `Esc` | Cancelar, limpar busca ou deselecionar |
+| `Ctrl+F` | Search |
+| `↑` / `↓` | Navigate prompt list |
+| `Enter` | Copy selected prompt |
+| `Ctrl+N` | Create prompt |
+| `Ctrl+S` | Save |
+| `F2` | Edit |
+| `Delete` | Delete with recovery |
+| `Ctrl+P` | Switch or open another vault |
+| `Ctrl+R` | Reload vault |
+| `Esc` | Cancel, clear search, or deselect |
 
-## Modelo de dados
+## Data Model
 
 ```text
-Meu Vault/
-├── Assinatura.md
-├── Trabalho/
-│   └── Respostas/
-│       └── Primeiro contato.md
-└── Pessoal/
-    └── Chave Pix.md
+My Vault/
+├── Signature.md
+├── Work/
+│   └── Replies/
+│       └── First contact.md
+└── Personal/
+    └── Quick note.md
 ```
 
-O nome do arquivo é o título e o conteúdo UTF-8 é o texto do prompt. O vault é sempre a fonte de verdade. Configuração, favoritos, recentes, índice e lixeira recuperável ficam em `%APPDATA%\MenuMan` e podem ser recriados sem alterar o vault.
+The filename is the prompt title and the UTF-8 file body is the prompt text. The Markdown vault is always the single source of truth. App configuration, favorites, recents, and recoverable trash live in `%APPDATA%\MenuMan` and can be recreated without altering any vault files.
 
-## Desenvolvimento
+## Benchmarks
+
+To measure metadata scanning, parallel content indexing, and search latency on a synthetic 10,000-prompt vault:
+
+```powershell
+python benchmarks/benchmark_vault.py
+```
+
+## Development & Build
 
 ```powershell
 python -m pip install ".[dev,build]"
@@ -68,17 +101,19 @@ python -m pytest
 python -m ruff check .
 ```
 
-O build padrão usa uma pasta `onedir`, que inicia mais rápido do que um executável `onefile`:
+The default build produces a `onedir` bundle, which launches faster than a `onefile` executable:
 
 ```powershell
 .\scripts\build.ps1
 ```
 
-O resultado fica em `dist\MenuMan\MenuMan.exe`.
+The packaged binary is written to `dist\MenuMan\MenuMan.exe`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines on submitting issues and pull requests.
 
 ---
 
-## Autor
+## Author
 
-**Gabriel Cau** — Engenheiro de Software & IA Generativa (Python, RAG, Agentes de IA, MCP, Azure OpenAI, Copilot Studio & Power Platform)  
+**Gabriel Cau** — Software & Generative AI Engineer (Python, RAG, AI Agents, MCP, Azure OpenAI, Copilot Studio & Power Platform)  
 [LinkedIn](https://www.linkedin.com/in/gabrielcau/) · [GitHub](https://github.com/GabrielPVCau)
